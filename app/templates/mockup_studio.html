@@ -1,0 +1,3988 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Mockup Studio · ControlRoom</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@300;400;500;600;700&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
+<!--
+  Stage 18.6 — export engine swap.
+  html-to-image uses SVG foreignObject to render the DOM, which means
+  the browser itself does the rasterization. CSS transforms, video
+  elements, box-shadow, border-radius all render exactly as they
+  appear on screen. html2canvas (the previous engine) manually
+  re-implements rendering and mis-handled nested transforms — the
+  user saw distorted/overlapping layers in the exported PNG.
+-->
+<script src="https://cdn.jsdelivr.net/npm/html-to-image@1.11.13/dist/html-to-image.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+<!--
+  Stage 18.10 — moveable.js removed. The library + my integration
+  + the parent transform:scale + my translate3d positioning created
+  more friction than it solved (layers jumping mid-drag). Falling
+  back to the simplest possible custom drag handler (Stage 18.7
+  baseline) — no perf hacks, just composed transform + RAF.
+-->
+
+<style>
+/*
+ * Stage 19l — Brand redesign. Replaces the generic
+ * dark-with-amber-accent look ("ai-generated" per user) with a
+ * coherent design system inspired by Linear / Framer / Raycast:
+ *  - cool neutral surfaces with subtle warm undertone
+ *  - one strategic brand colour (refined indigo) used for active
+ *    states, CTAs, focus rings and the selection outline
+ *  - real type scale, motion tokens, radius scale, spacing scale
+ *
+ * Old variable names (--bg-primary, --accent, etc.) are kept as
+ * aliases so the rest of the template / JS keeps working without
+ * a sweeping rename. They now point at the new tokens.
+ */
+:root {
+  /* ─── Surfaces (z-stack, lowest → highest) ────────────── */
+  --canvas:     #08090c;
+  --surface-0:  #0e0f13;        /* sidebar background */
+  --surface-1:  #15161b;        /* card / section background */
+  --surface-2:  #1c1d23;        /* control / input background */
+  --surface-3:  #25262e;        /* hover */
+  --surface-4:  #2e2f38;        /* active / pressed */
+
+  /* ─── Lines ───────────────────────────────────────────── */
+  --line:        rgba(255, 255, 255, 0.055);
+  --line-strong: rgba(255, 255, 255, 0.115);
+
+  /* ─── Ink ─────────────────────────────────────────────── */
+  --ink-1: #f6f6f8;             /* primary */
+  --ink-2: #9b9eaa;             /* secondary */
+  --ink-3: #61636d;             /* tertiary */
+  --ink-4: #3d3f47;             /* faint hint */
+
+  /* ─── Brand (refined indigo) ──────────────────────────── */
+  --accent:        #7c6cff;
+  --accent-strong: #9886ff;
+  --accent-deep:   #5e4cf0;
+  --accent-glow:   rgba(124, 108, 255, 0.22);
+  --accent-edge:   rgba(124, 108, 255, 0.45);
+  --accent-soft:   rgba(124, 108, 255, 0.10);
+
+  /* ─── Semantic ────────────────────────────────────────── */
+  --danger:  #ff5a52;
+  --success: #4ed68b;
+  --warning: #ffb84a;
+
+  /* ─── Radii ───────────────────────────────────────────── */
+  --r-sm: 4px;
+  --r-md: 7px;
+  --r-lg: 10px;
+  --r-xl: 14px;
+
+  /* ─── Motion ──────────────────────────────────────────── */
+  --ease-out:    cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
+  --t-fast:   0.12s;
+  --t-med:    0.20s;
+  --t-slow:   0.32s;
+
+  /* ─── Legacy aliases — keep old code working ──────────── */
+  --bg-primary:     var(--canvas);
+  --bg-secondary:   var(--surface-0);
+  --bg-tertiary:    var(--surface-2);
+  --bg-quaternary:  var(--surface-3);
+  --border:         var(--line);
+  --border-strong:  var(--line-strong);
+  --text-primary:   var(--ink-1);
+  --text-secondary: var(--ink-2);
+  --text-tertiary:  var(--ink-3);
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { height: 100%; overflow: hidden; }
+body {
+  font-family: 'Geist', -apple-system, BlinkMacSystemFont, 'Inter', sans-serif;
+  background: var(--canvas);
+  color: var(--ink-1);
+  font-size: 13px;
+  font-feature-settings: 'cv11', 'ss01', 'ss03';   /* refined Geist glyphs */
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  letter-spacing: -0.005em;
+}
+button { font-family: inherit; }
+::selection { background: var(--accent-edge); color: var(--ink-1); }
+
+.app {
+  display: grid;
+  grid-template-columns: 280px 1fr 270px;
+  height: 100vh;
+  position: relative;
+}
+
+/* ─── Sidebars ──────────────────────────────────────────────── */
+
+.sidebar {
+  background: var(--surface-0);
+  overflow-y: auto;
+  padding: 20px 18px;
+}
+.sidebar-left { border-right: 1px solid var(--line); }
+.sidebar-right { border-left: 1px solid var(--line); }
+.sidebar::-webkit-scrollbar { width: 8px; }
+.sidebar::-webkit-scrollbar-track { background: transparent; }
+.sidebar::-webkit-scrollbar-thumb {
+  background: var(--surface-3);
+  border-radius: 4px;
+  border: 2px solid var(--surface-0);   /* inset effect */
+}
+.sidebar::-webkit-scrollbar-thumb:hover { background: var(--surface-4); }
+
+/* Stage 19l — brand block redesigned.
+   - Distinct accent mark (indigo gradient, not gold)
+   - Wordmark uses Geist at heavy weight + tight tracking
+   - Subtle "online" status dot below to feel like a real app */
+.brand {
+  display: flex; align-items: center; gap: 12px;
+  margin-bottom: 28px; padding-bottom: 18px;
+  border-bottom: 1px solid var(--line);
+}
+.brand-mark {
+  width: 34px; height: 34px;
+  border-radius: 9px;
+  background:
+    linear-gradient(140deg, var(--accent-strong) 0%, var(--accent-deep) 100%);
+  display: grid; place-items: center;
+  font-family: 'Geist', sans-serif;
+  font-weight: 700;
+  font-size: 17px;
+  color: #fff;
+  letter-spacing: -0.02em;
+  box-shadow:
+    0 0 0 1px rgba(255, 255, 255, 0.10) inset,
+    0 6px 14px rgba(124, 108, 255, 0.30);
+}
+.brand-name {
+  font-family: 'Geist', sans-serif;
+  font-weight: 600;
+  font-size: 15px;
+  line-height: 1.1; margin-bottom: 4px;
+  letter-spacing: -0.02em;
+  color: var(--ink-1);
+}
+.brand-tag {
+  font-size: 10px;
+  color: var(--ink-3);
+  letter-spacing: 0.2px;
+  font-weight: 500;
+  display: flex; align-items: center; gap: 5px;
+}
+.brand-tag::before {
+  content: '';
+  width: 5px; height: 5px;
+  background: var(--success);
+  border-radius: 50%;
+  box-shadow: 0 0 4px var(--success);
+}
+
+.section { margin-bottom: 22px; }
+/* Stage 19l — section labels: dropped the numbered prefix
+   ("01", "2b", etc. — gimmicky). Cleaner just-the-name now,
+   tight tracking, subtle dim. */
+.section-label {
+  font-size: 10px;
+  letter-spacing: 0.6px;
+  color: var(--ink-2);
+  margin-bottom: 11px;
+  font-weight: 500;
+  text-transform: uppercase;
+  display: flex; align-items: center;
+  justify-content: space-between;
+}
+/* Stage 19l — section-label's <span> child is now used inline for
+   label text (e.g. "FRAME", "IMAGE"). Numbered prefixes ("01",
+   "2b" etc.) were removed from the static sidebar labels for a
+   cleaner, less-AI-looking hierarchy. */
+.section-label > span:first-child { color: inherit; }
+
+/* ─── Form controls ─────────────────────────────────────────── */
+
+.field-row { display: flex; gap: 6px; align-items: center; margin-bottom: 6px; }
+
+/* Stage 19a — STYLE preset grid */
+.style-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+  margin-top: 4px;
+}
+.style-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 4px 8px;
+  border: 1.5px solid transparent;
+  border-radius: 8px;
+  background: var(--bg-tertiary, #1c1c20);
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 9px;
+  letter-spacing: 0.4px;
+  color: var(--text-secondary, #a1a1a8);
+  transition: border-color 0.12s ease, background 0.12s ease;
+}
+.style-card:hover {
+  border-color: rgba(255,255,255,0.18);
+  background: rgba(255,255,255,0.04);
+}
+.style-card.active {
+  border-color: var(--accent, #d4b896);
+  color: var(--text-primary, #f5f5f7);
+}
+.style-swatch {
+  display: block;
+  width: 100%;
+  height: 32px;
+  border-radius: 6px;
+  box-shadow: 0 1px 2px rgba(0,0,0,0.4);
+}
+.style-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+
+/* Stage 19a — BORDER preset 3-button row */
+.border-row {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  margin-bottom: 6px;
+}
+.border-card {
+  padding: 8px 6px;
+  border: 1px solid rgba(255,255,255,0.1);
+  background: var(--bg-tertiary, #1c1c20);
+  color: var(--text-secondary, #a1a1a8);
+  border-radius: 6px;
+  font-family: inherit;
+  font-size: 10px;
+  letter-spacing: 0.3px;
+  cursor: pointer;
+  transition: border-color 0.12s ease, color 0.12s ease;
+}
+.border-card:hover { border-color: var(--accent, #d4b896); color: var(--text-primary, #f5f5f7); }
+
+/* ─── Stage 19c/d/e — FX / Scene / VFX preset rows ──────────────── */
+/* Row of equal-flex buttons used by Bg Effects, Scene, VFX pickers.
+   Same visual language as .border-row for consistency. */
+.fx-row { display: flex; gap: 6px; margin-top: 4px; }
+.fx-card {
+  flex: 1;
+  padding: 7px 4px;
+  background: var(--bg-tertiary, #1c1c20);
+  border: 1px solid var(--border, #2a2a2f);
+  color: var(--text-secondary, #a1a1a8);
+  border-radius: 6px;
+  font-family: inherit;
+  font-size: 10px;
+  letter-spacing: 0.3px;
+  cursor: pointer;
+  transition: border-color 0.12s ease, color 0.12s ease, background 0.12s ease;
+  text-align: center;
+}
+.fx-card:hover { border-color: var(--accent, #d4b896); color: var(--text-primary, #f5f5f7); }
+.fx-card.active {
+  border-color: var(--accent, #d4b896);
+  color: var(--accent, #d4b896);
+  background: rgba(124, 108, 255, 0.10);
+}
+.fx-toggle-row { display: flex; gap: 6px; margin-top: 6px; }
+.fx-toggle {
+  flex: 1;
+  padding: 5px 4px;
+  background: var(--bg-tertiary, #1c1c20);
+  border: 1px solid var(--border, #2a2a2f);
+  color: var(--text-secondary, #a1a1a8);
+  border-radius: 5px;
+  font-size: 9px;
+  letter-spacing: 0.8px;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+.fx-toggle.active {
+  background: var(--accent, #d4b896);
+  color: #1c1c20;
+  border-color: var(--accent, #d4b896);
+}
+
+/* ─── Stage 19b — per-side crop sliders grid (T/R/B/L) ─────────── */
+.crop-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px 12px;
+  margin-top: 6px;
+}
+.crop-cell { display: flex; flex-direction: column; gap: 3px; }
+.crop-cell-label {
+  display: flex; justify-content: space-between;
+  font-size: 9px; letter-spacing: 0.8px;
+  text-transform: uppercase;
+  color: var(--text-tertiary, #6a6a72);
+}
+.crop-cell-label .v { color: var(--text-secondary); font-family: 'Geist Mono', monospace; }
+.crop-cell input[type=range] { width: 100%; }
+
+/* ─── Stage 19f — Drafts tree (folders + drafts list) ──────────── */
+.df-folder { margin-bottom: 6px; }
+.df-folder-head {
+  display: flex; align-items: center; gap: 4px;
+  padding: 4px 6px;
+  font-size: 10px;
+  letter-spacing: 0.8px;
+  color: var(--text-secondary, #a1a1a8);
+  text-transform: uppercase;
+  cursor: pointer;
+  border-radius: 4px;
+}
+.df-folder-head:hover { background: var(--bg-tertiary, #1c1c20); }
+.df-folder-actions { margin-left: auto; display: none; gap: 4px; }
+.df-folder-head:hover .df-folder-actions { display: flex; }
+.df-folder-btn {
+  background: none; border: none; color: var(--text-tertiary);
+  cursor: pointer; font-size: 10px; padding: 0 2px;
+}
+.df-folder-btn:hover { color: var(--accent, #d4b896); }
+.df-draft {
+  display: flex; align-items: center; gap: 6px;
+  padding: 5px 6px 5px 16px;
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 10px;
+  color: var(--text-primary);
+}
+.df-draft:hover { background: var(--bg-tertiary, #1c1c20); }
+.df-draft.active { background: rgba(124, 108, 255, 0.12); color: var(--accent, #d4b896); }
+.df-draft-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.df-draft-actions { display: none; gap: 2px; }
+.df-draft:hover .df-draft-actions { display: flex; }
+.df-draft-btn {
+  background: none; border: none; cursor: pointer;
+  color: var(--text-tertiary);
+  font-size: 10px; padding: 0 2px;
+}
+.df-draft-btn:hover { color: var(--accent, #d4b896); }
+.df-draft-btn.danger:hover { color: var(--danger, #e26b5c); }
+.df-empty {
+  font-size: 9px;
+  color: var(--text-tertiary, #6a6a72);
+  padding: 4px 6px;
+  font-style: italic;
+}
+
+/* ─── Canvas overlays (noise / scene / vfx) ────────────────────── */
+/* All three sit inside #canvas at unscaled (1:1) pixel coords so the
+   canvas-level transform:scale(zoom) renders them at the same scale
+   as the layers. pointer-events:none so they don't eat clicks meant
+   for layers or the deselect handler. */
+.canvas-bg-fx,
+.canvas-scene-overlay,
+.canvas-vfx-overlay {
+  position: absolute;
+  top: 0; left: 0;
+  width: 100%; height: 100%;
+  pointer-events: none;
+}
+.canvas-bg-fx { mix-blend-mode: overlay; }
+
+.field-row label { font-size: 10px; color: var(--text-tertiary); width: 14px; }
+.num-input {
+  flex: 1; min-width: 0;
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 6px 8px;
+  color: var(--text-primary);
+  font-family: 'Geist Mono', monospace;
+  font-size: 11px;
+  outline: none;
+}
+.num-input:focus { border-color: var(--accent); }
+
+.select {
+  width: 100%;
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 8px 10px;
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 11px;
+  outline: none;
+}
+.select:focus { border-color: var(--accent); }
+
+.option-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 5px; }
+.option-card {
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 9px 5px;
+  cursor: pointer;
+  text-align: center;
+  font-size: 10px;
+  color: var(--text-secondary);
+  font-weight: 500;
+  letter-spacing: 0.3px;
+  transition: all 0.12s ease;
+}
+.option-card:hover { border-color: var(--border-strong); color: var(--text-primary); }
+.option-card.active {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: rgba(124, 108, 255, 0.06);
+}
+.option-card-icon { display: block; font-size: 13px; margin-bottom: 3px; }
+
+.bg-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; }
+.bg-swatch {
+  aspect-ratio: 1;
+  border-radius: 6px;
+  cursor: pointer;
+  border: 2px solid transparent;
+  background-size: cover; background-position: center;
+  position: relative;
+  overflow: hidden;
+  transition: transform 0.1s ease;
+}
+.bg-swatch:hover { transform: scale(1.04); }
+.bg-swatch.active { border-color: var(--accent); }
+.bg-swatch::after {
+  content: attr(data-name);
+  position: absolute; inset: auto 0 2px 0;
+  text-align: center;
+  font-size: 8px;
+  font-family: 'Geist Mono', monospace;
+  color: rgba(255,255,255,0.9);
+  text-shadow: 0 1px 2px rgba(0,0,0,0.7);
+  letter-spacing: 0.3px;
+}
+
+.slider-row { margin-bottom: 10px; }
+.slider-label {
+  display: flex; justify-content: space-between;
+  font-size: 10px; color: var(--text-secondary);
+  margin-bottom: 4px; letter-spacing: 0.3px;
+}
+.slider-value {
+  font-family: 'Geist Mono', monospace;
+  color: var(--text-primary); font-size: 10px;
+}
+/* Stage 19l — custom slider tracks.
+   The default browser look is a thin grey line + a hard puck. We
+   replace with a soft indigo-tinted track + a glowing thumb that
+   responds to hover/active states. Subtle but immediately reads
+   as "this app was crafted, not generated". */
+input[type="range"] {
+  width: 100%; -webkit-appearance: none; appearance: none;
+  background: transparent; cursor: pointer;
+  height: 18px;                     /* generous hit area */
+}
+input[type="range"]::-webkit-slider-runnable-track {
+  height: 4px;
+  background: linear-gradient(to right, var(--surface-3), var(--surface-3));
+  border-radius: 2px;
+  border: 1px solid var(--line);
+}
+input[type="range"]::-moz-range-track {
+  height: 4px;
+  background: var(--surface-3);
+  border-radius: 2px;
+  border: 1px solid var(--line);
+}
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 14px; height: 14px; border-radius: 50%;
+  background: var(--ink-1);
+  margin-top: -6px;
+  box-shadow:
+    0 0 0 1px var(--line-strong),
+    0 2px 6px rgba(0, 0, 0, 0.35);
+  transition: box-shadow var(--t-fast) var(--ease-out),
+              transform  var(--t-fast) var(--ease-out);
+}
+input[type="range"]::-webkit-slider-thumb:hover {
+  box-shadow:
+    0 0 0 4px var(--accent-glow),
+    0 2px 6px rgba(0, 0, 0, 0.35);
+}
+input[type="range"]:active::-webkit-slider-thumb,
+input[type="range"]::-webkit-slider-thumb:active {
+  background: var(--accent);
+  transform: scale(1.1);
+}
+input[type="range"]::-moz-range-thumb {
+  width: 14px; height: 14px; border: none; border-radius: 50%;
+  background: var(--ink-1);
+  box-shadow:
+    0 0 0 1px var(--line-strong),
+    0 2px 6px rgba(0, 0, 0, 0.35);
+}
+input[type="range"]:focus { outline: none; }
+input[type="range"]:focus::-webkit-slider-thumb {
+  box-shadow:
+    0 0 0 4px var(--accent-glow),
+    0 2px 6px rgba(0, 0, 0, 0.35);
+}
+
+/* ─── Stage 19l — button system ─────────────────────────────────
+   .btn-primary  = filled indigo, used for CTAs (Save, Done).
+   .btn-secondary = subtle outline, used everywhere else.
+   .btn-ghost     = transparent, low-emphasis (rare).
+   Consistent radius, font, height, transition; no more random
+   one-off button styles bolted on per section. */
+.btn-primary {
+  flex: 1;
+  background: var(--accent);
+  color: #fff;
+  border: 1px solid transparent;
+  border-radius: var(--r-md);
+  padding: 8px 12px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: -0.005em;
+  cursor: pointer;
+  transition: background var(--t-fast) var(--ease-out),
+              transform var(--t-fast) var(--ease-out),
+              box-shadow var(--t-fast) var(--ease-out);
+  box-shadow:
+    0 0 0 1px rgba(255, 255, 255, 0.08) inset,
+    0 1px 0 rgba(255, 255, 255, 0.06) inset,
+    0 1px 2px rgba(0, 0, 0, 0.25);
+}
+.btn-primary:hover {
+  background: var(--accent-strong);
+  transform: translateY(-1px);
+  box-shadow:
+    0 0 0 1px rgba(255, 255, 255, 0.10) inset,
+    0 6px 18px var(--accent-glow);
+}
+.btn-primary:active { transform: translateY(0); background: var(--accent-deep); }
+
+.btn-secondary {
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  color: var(--ink-2);
+  border-radius: var(--r-md);
+  padding: 7px 11px;
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color var(--t-fast) var(--ease-out),
+              color var(--t-fast) var(--ease-out),
+              background var(--t-fast) var(--ease-out);
+}
+.btn-secondary:hover {
+  border-color: var(--line-strong);
+  color: var(--ink-1);
+  background: var(--surface-3);
+}
+.btn-secondary:active { background: var(--surface-4); }
+
+/* ─── Layer list ────────────────────────────────────────────── */
+
+.layer-list { display: flex; flex-direction: column; gap: 4px; }
+.layer-item {
+  display: flex; align-items: center; gap: 8px;
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 7px 8px;
+  cursor: pointer;
+  transition: all 0.12s ease;
+}
+.layer-item:hover { border-color: var(--border-strong); }
+.layer-item.active {
+  border-color: var(--accent);
+  background: rgba(124, 108, 255, 0.04);
+}
+.layer-item.bg-layer {
+  border-style: dashed;
+}
+.layer-thumb {
+  width: 28px; height: 22px; border-radius: 4px;
+  background: var(--bg-quaternary);
+  background-size: cover; background-position: center;
+  flex-shrink: 0;
+  display: grid; place-items: center;
+  color: var(--text-tertiary);
+  font-size: 11px;
+}
+.layer-meta { flex: 1; min-width: 0; }
+.layer-name {
+  font-size: 11px;
+  color: var(--text-primary);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.layer-frame {
+  font-size: 9px; color: var(--text-tertiary);
+  font-family: 'Geist Mono', monospace;
+}
+.layer-actions { display: flex; gap: 2px; }
+.layer-btn {
+  background: transparent; border: none; cursor: pointer;
+  color: var(--text-tertiary); font-size: 12px; padding: 2px 5px;
+  border-radius: 4px;
+  line-height: 1;
+}
+.layer-btn:hover { color: var(--text-primary); background: rgba(255,255,255,0.04); }
+.layer-btn.danger:hover { color: var(--danger); }
+
+.empty-layers {
+  text-align: center; padding: 16px 8px;
+  color: var(--text-tertiary);
+  font-style: italic;
+  font-family: 'Instrument Serif', serif;
+  font-size: 12px;
+}
+
+/* ─── Image picker grid ─────────────────────────────────────── */
+
+.image-picker {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  max-height: 180px;
+  overflow-y: auto;
+  padding: 4px;
+  background: var(--bg-tertiary);
+  border-radius: 7px;
+  border: 1px solid var(--border);
+}
+.image-picker::-webkit-scrollbar { width: 4px; }
+.image-picker::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }
+.pick-thumb {
+  aspect-ratio: 1;
+  border-radius: 4px;
+  cursor: pointer;
+  background-size: cover; background-position: center;
+  border: 2px solid transparent;
+  transition: transform 0.1s ease;
+}
+.pick-thumb:hover { transform: scale(1.06); }
+.pick-thumb.active { border-color: var(--accent); }
+.pick-loading {
+  grid-column: 1 / -1;
+  text-align: center;
+  font-size: 10px;
+  color: var(--text-tertiary);
+  padding: 16px;
+  font-family: 'Geist Mono', monospace;
+}
+.upload-mini {
+  display: block;
+  border: 1.5px dashed var(--border-strong);
+  border-radius: 7px;
+  padding: 10px;
+  text-align: center;
+  cursor: pointer;
+  color: var(--text-secondary);
+  font-size: 11px;
+  margin-top: 6px;
+  transition: all 0.15s ease;
+}
+.upload-mini:hover { border-color: var(--accent); color: var(--accent); }
+.url-input {
+  width: 100%;
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 7px 10px;
+  font-family: 'Geist Mono', monospace;
+  font-size: 10px;
+  color: var(--text-primary);
+  outline: none;
+  margin-top: 6px;
+}
+.url-input:focus { border-color: var(--accent); }
+
+/* ─── Canvas area ───────────────────────────────────────────── */
+
+.canvas-area {
+  position: relative;
+  overflow: hidden;
+  background:
+    radial-gradient(circle at 50% 50%, rgba(255,255,255,0.015), transparent 70%),
+    var(--bg-primary);
+}
+
+/* The scrollable viewport inside the area. */
+.canvas-viewport {
+  position: absolute; inset: 50px 0 0 0;
+  overflow: auto;
+}
+.canvas-viewport::-webkit-scrollbar { width: 10px; height: 10px; }
+.canvas-viewport::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 5px; }
+.canvas-viewport::-webkit-scrollbar-track { background: var(--bg-secondary); }
+
+/* Stage 18.2 — inner flex spacer. min-w/h of 100% guarantees the
+   canvas centers when it's smaller than the viewport. When the canvas
+   (after zoom) exceeds the viewport, the spacer keeps the padding so
+   you get equal breathing room around the canvas while scrolling. */
+.canvas-spacer {
+  min-width: 100%;
+  min-height: 100%;
+  padding: 80px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+}
+
+/* The wrapper that holds the SCALED visual size so flex centering
+   uses true rendered dimensions, not the unscaled raw 1600x1200 box. */
+.canvas-outer {
+  position: relative;
+  flex-shrink: 0;
+}
+
+/* Stage 19l — canvas toolbar refined.
+   Floating pill at top of canvas area. Frosted background, finer
+   borders, monospace for numeric chips (dims + zoom), tactile
+   zoom buttons. */
+.canvas-toolbar {
+  position: absolute; top: 14px; left: 50%; transform: translateX(-50%);
+  display: flex; gap: 4px; align-items: center;
+  background: rgba(15, 16, 19, 0.85);
+  backdrop-filter: blur(12px) saturate(160%);
+  -webkit-backdrop-filter: blur(12px) saturate(160%);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 4px;
+  z-index: 50;
+  font-family: 'Geist Mono', monospace;
+  font-size: 10px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
+}
+.canvas-toolbar .chip {
+  padding: 6px 10px;
+  border-radius: 6px;
+  color: var(--ink-3);
+  white-space: nowrap;
+  letter-spacing: -0.005em;
+}
+.canvas-toolbar .chip strong {
+  color: var(--ink-1);
+  font-weight: 500;
+}
+.canvas-toolbar .divider {
+  width: 1px; height: 20px;
+  background: var(--line);
+  margin: 0 2px;
+}
+.zoom-btn {
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--ink-2);
+  width: 28px; height: 28px;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 14px;
+  display: grid; place-items: center;
+  padding: 0;
+  transition: background var(--t-fast), color var(--t-fast), border-color var(--t-fast);
+}
+.zoom-btn:hover {
+  background: var(--surface-3);
+  color: var(--ink-1);
+}
+.zoom-btn:active {
+  background: var(--surface-4);
+}
+.zoom-display {
+  font-family: 'Geist Mono', monospace;
+  font-size: 11px;
+  color: var(--ink-1);
+  min-width: 48px;
+  text-align: center;
+  padding: 0 6px;
+}
+
+#canvas {
+  position: absolute; top: 0; left: 0;
+  overflow: hidden;
+  border-radius: 14px;
+  box-shadow: 0 30px 80px rgba(0,0,0,0.5), 0 0 0 1px rgba(255,255,255,0.04);
+  transform-origin: top left;     /* anchor stays at canvas-outer's 0,0 */
+  transition: background 0.2s ease;
+  /* Width/height (unscaled) + transform: scale(zoom) applied via JS */
+}
+
+.layer-stage {
+  position: absolute;
+  top: 0; left: 0;             /* always (0,0); position via transform */
+  cursor: move;
+  transform-origin: center center;
+  /* Stage 18.10 — no will-change / contain / backface-visibility.
+     They were hurting more than helping. Let the browser decide
+     when to GPU-promote based on actual gesture activity. */
+  /* Stage 19j — gentle fade-in when a new layer pops into view.
+     Disabled during drag (the inline transform overrides this so
+     the animation only plays on the initial paint). */
+  animation: ms-layer-enter 0.22s ease-out;
+}
+@keyframes ms-layer-enter {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+/* Stage 19j — the .layer-stage outline (CSS `outline`) was an
+   un-clipped per-element rectangle that always rendered at the
+   FULL layer bounds even when crop hid most of the layer. We
+   replaced it with a child `.layer-outline` div whose position is
+   computed from layer.crop so the outline always traces the
+   visible region. BG layer still uses a CSS outline since it
+   isn't croppable. */
+.layer-outline {
+  position: absolute;
+  border: 2px dashed var(--accent, #d4b896);
+  pointer-events: none;
+  z-index: 999;
+  border-radius: inherit;     /* match parent's border-radius for smooth look */
+  box-sizing: border-box;
+}
+.layer-stage.dragging { cursor: grabbing; }
+
+/* Child media must NOT capture mouse events; otherwise the inner
+   <img>/<video> wins the mousedown the drag handler needs. */
+.layer-stage > * { pointer-events: none; }
+.layer-stage .handle { pointer-events: auto; }
+.layer-stage .crop-handle { pointer-events: auto; }
+/* (.handle styles live in the resize-handles block above) */
+
+/* Stage 19i — `.layer-content` is the new clipped wrapper inside
+   each layer-stage. It fills the stage and carries clip-path,
+   border-radius, overflow:hidden, and the STYLE preset background.
+   Handles live as siblings to it inside the stage and therefore
+   escape the clip-path — fixes the user-reported "resize handles
+   vanish after crop" bug from 2026-05-28. */
+.layer-content {
+  position: absolute;
+  inset: 0;             /* top/right/bottom/left = 0 = fill parent */
+  pointer-events: none;
+  /* Stage 19k — always clip overflow. After bakeCrop runs, the
+     inner image element becomes larger than the container and is
+     translated into negative space; without overflow:hidden the
+     "off-screen" portion of the image would render outside the
+     layer-content's box and ruin the composition. */
+  overflow: hidden;
+}
+
+/* Stage 19k — Crop-mode panel header + footer.
+   When state.cropMode is true we replace the side panel with a
+   tight focused UI: the title strip explains what's happening, the
+   crop sliders, and a Done/Cancel button row. Other layer controls
+   are gone — "all other controls disappear" per user request. */
+.crop-mode-banner {
+  background: rgba(124, 108, 255, 0.10);
+  border: 1px solid rgba(124, 108, 255, 0.30);
+  border-radius: 8px;
+  padding: 10px 12px;
+  margin-bottom: 14px;
+  font-size: 11px;
+  color: var(--accent, #d4b896);
+  line-height: 1.45;
+}
+.crop-mode-banner b { font-weight: 600; }
+.crop-mode-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  margin-top: 14px;
+}
+.crop-mode-actions .btn-primary,
+.crop-mode-actions .btn-secondary {
+  padding: 10px 12px;
+  font-size: 12px;
+  letter-spacing: 0.4px;
+}
+
+/* Stage 19i — Crop handles. Distinct visual language so the user
+   knows they're in crop mode, not resize mode. Amber tint + larger
+   hit area so they're easy to grab even at high zoom. */
+.crop-handle {
+  position: absolute;
+  width: 16px; height: 16px;
+  background: var(--accent, #d4b896);
+  border: 2px solid #1c1c20;
+  border-radius: 3px;        /* square-ish to differ from resize circles */
+  z-index: 1001;             /* above the resize handles */
+  transform: translate(-50%, -50%);
+  box-shadow: 0 1px 4px rgba(0,0,0,0.5);
+  cursor: pointer;
+}
+.crop-handle.h-n { cursor: ns-resize; }
+.crop-handle.h-s { cursor: ns-resize; }
+.crop-handle.h-e { cursor: ew-resize; }
+.crop-handle.h-w { cursor: ew-resize; }
+/* Dashed overlay outlining the visible (cropped) rectangle so the
+   user has a clear preview of what they're keeping. */
+.crop-overlay {
+  position: absolute;
+  border: 1.5px dashed var(--accent, #d4b896);
+  pointer-events: none;
+  z-index: 1000;
+}
+/* When crop mode is active on the selected layer, dim its visible
+   region edges slightly so the crop boundary stands out. */
+.layer-stage.crop-mode .layer-content { filter: brightness(1.05); }
+
+.layer-stage.bg-stage {
+  cursor: move;
+  /* Behind everything */
+  z-index: 0 !important;
+}
+/* BG layer outline — not croppable, so the simple CSS outline still
+   suffices. Dotted accent so it reads as "selected but locked-ish". */
+.layer-stage.bg-stage.selected {
+  outline: 2px dotted rgba(124, 108, 255, 0.7);
+  outline-offset: 4px;
+}
+
+/* Resize handles on selected layer.
+   Stage 19j — added a subtle accent ring + transition so the handles
+   feel responsive to hover, and pop slightly when grabbed. */
+.handle {
+  position: absolute;
+  width: 12px; height: 12px;
+  background: var(--accent);
+  border: 1.5px solid #1c1c20;
+  border-radius: 50%;
+  z-index: 1000;
+  transform: translate(-50%, -50%);
+  box-shadow: 0 0 0 0 rgba(124, 108, 255, 0);
+  transition: box-shadow 0.15s ease, transform 0.12s ease;
+}
+.handle:hover {
+  box-shadow: 0 0 0 4px rgba(124, 108, 255, 0.18);
+}
+.handle:active {
+  transform: translate(-50%, -50%) scale(1.18);
+}
+.handle.h-nw { top: 0;    left: 0;    cursor: nwse-resize; }
+.handle.h-n  { top: 0;    left: 50%;  cursor: ns-resize; }
+.handle.h-ne { top: 0;    left: 100%; cursor: nesw-resize; }
+.handle.h-e  { top: 50%;  left: 100%; cursor: ew-resize; }
+.handle.h-se { top: 100%; left: 100%; cursor: nwse-resize; }
+.handle.h-s  { top: 100%; left: 50%;  cursor: ns-resize; }
+.handle.h-sw { top: 100%; left: 0;    cursor: nesw-resize; }
+.handle.h-w  { top: 50%;  left: 0;    cursor: ew-resize; }
+
+/* Stage 19j → 19l — empty-state hero, redesigned.
+   - Geometric glyph (concentric circles) instead of serif star
+   - Tight modern wordmark in display weight
+   - Clear primary action hint via accent colour
+   Reads as "real product", not generic placeholder. */
+.empty-canvas {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  color: var(--ink-2);
+  text-align: center;
+  padding: 32px;
+  pointer-events: none;
+}
+.empty-canvas .empty-glyph {
+  width: 72px; height: 72px;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle at center, var(--accent-glow) 0%, transparent 70%),
+    radial-gradient(circle at center, transparent 24px, var(--line-strong) 25px, transparent 26px),
+    radial-gradient(circle at center, transparent 34px, var(--line) 35px, transparent 36px);
+  display: grid; place-items: center;
+  margin-bottom: 8px;
+  opacity: 0.85;
+}
+.empty-canvas .empty-glyph::after {
+  content: '';
+  width: 14px; height: 14px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 16px var(--accent-glow);
+}
+.empty-canvas .empty-title {
+  font-family: 'Geist', sans-serif;
+  font-weight: 600;
+  font-size: 18px;
+  letter-spacing: -0.02em;
+  color: var(--ink-1);
+}
+.empty-canvas .empty-sub {
+  font-size: 12px;
+  letter-spacing: -0.005em;
+  color: var(--ink-3);
+  max-width: 320px;
+  line-height: 1.5;
+}
+.empty-canvas em {
+  color: var(--accent);
+  font-style: normal;
+  font-weight: 500;
+}
+
+/* ─── Quick-action toolbar on right panel ───────────────────── */
+
+.quick-actions {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 4px;
+  margin-bottom: 10px;
+}
+.quick-actions .btn-secondary {
+  padding: 7px 4px;
+  font-size: 11px;
+  text-align: center;
+}
+.quick-actions .btn-secondary.active {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+/* ─── Frames ────────────────────────────────────────────────── */
+
+/* Browser */
+.fr-browser {
+  background: #1d1d1f;
+  border-radius: 12px;
+  overflow: hidden;
+  box-shadow: 0 0 0 1px rgba(0,0,0,0.4), 0 20px 50px rgba(0,0,0,0.3);
+}
+.fr-browser .bar {
+  background: #2a2a2c;
+  padding: 9px 14px;
+  display: flex; align-items: center; gap: 7px;
+}
+.fr-browser .dot { width: 11px; height: 11px; border-radius: 50%; }
+.fr-browser .dot:nth-child(1) { background: #ff5f57; }
+.fr-browser .dot:nth-child(2) { background: #ffbd2e; }
+.fr-browser .dot:nth-child(3) { background: #28c941; }
+.fr-browser .url {
+  flex: 1; margin-left: 10px;
+  background: #1a1a1c;
+  border-radius: 5px;
+  padding: 5px 12px;
+  font-family: 'Geist Mono', monospace;
+  font-size: 10px; color: #888;
+}
+.fr-browser .body { background: #fff; display: block; }
+.fr-browser .body img { width: 100%; height: 100%; display: block; object-fit: cover; }
+.fr-browser .body .ph { display: grid; place-items: center; height: 100%; color: #bbb; font-size: 11px; padding: 32px; }
+
+/* Phone */
+.fr-phone {
+  background: #1d1d1f;
+  border-radius: 34px;
+  padding: 9px;
+  position: relative;
+  box-shadow: 0 0 0 1px rgba(255,255,255,0.05) inset, 0 18px 40px rgba(0,0,0,0.4);
+}
+.fr-phone .notch {
+  position: absolute; top: 17px; left: 50%; transform: translateX(-50%);
+  width: 80px; height: 20px;
+  background: #1d1d1f;
+  border-radius: 0 0 14px 14px;
+  z-index: 4;
+}
+.fr-phone .screen {
+  background: #fff;
+  border-radius: 26px;
+  overflow: hidden;
+  position: relative;
+  width: 100%; height: 100%;
+}
+.fr-phone .screen img { width: 100%; height: 100%; object-fit: cover; }
+.fr-phone .screen .ph { display: grid; place-items: center; height: 100%; color: #bbb; font-size: 11px; }
+
+/* Laptop */
+.fr-laptop { display: inline-block; width: 100%; height: 100%; }
+.fr-laptop .screen {
+  background: #1d1d1f;
+  border-radius: 10px 10px 3px 3px;
+  padding: 11px 11px 7px;
+  box-shadow: 0 0 0 1px rgba(255,255,255,0.04) inset, 0 14px 30px rgba(0,0,0,0.35);
+}
+.fr-laptop .content { background: #fff; border-radius: 2px; overflow: hidden; }
+.fr-laptop .content img { width: 100%; height: 100%; object-fit: cover; }
+.fr-laptop .content .ph { display: grid; place-items: center; height: 100%; color: #bbb; font-size: 11px; }
+.fr-laptop .base {
+  background: linear-gradient(to bottom, #2a2a2c, #1d1d1f);
+  height: 9px;
+  border-radius: 0 0 7px 7px;
+  margin: 0 -10px;
+  position: relative;
+}
+.fr-laptop .base::before {
+  content: '';
+  position: absolute; top: 0; left: 50%; transform: translateX(-50%);
+  width: 65px; height: 3px;
+  background: #161618;
+  border-radius: 0 0 7px 7px;
+}
+
+/* Tablet */
+.fr-tablet {
+  background: #1d1d1f;
+  border-radius: 22px;
+  padding: 12px;
+  box-shadow: 0 0 0 1px rgba(255,255,255,0.05) inset, 0 18px 40px rgba(0,0,0,0.35);
+}
+.fr-tablet .screen {
+  background: #fff;
+  border-radius: 12px;
+  overflow: hidden;
+  width: 100%; height: 100%;
+}
+.fr-tablet .screen img { width: 100%; height: 100%; object-fit: cover; }
+.fr-tablet .screen .ph { display: grid; place-items: center; height: 100%; color: #bbb; font-size: 11px; }
+
+/* No frame */
+.fr-none {
+  background: #fff;
+  border-radius: 6px;
+  overflow: hidden;
+  box-shadow: 0 14px 30px rgba(0,0,0,0.25);
+  width: 100%; height: 100%;
+}
+.fr-none img { width: 100%; height: 100%; display: block; object-fit: cover; }
+.fr-none .ph { display: grid; place-items: center; height: 100%; color: #bbb; font-size: 11px; padding: 24px; }
+
+/* Background-layer frame: like fr-none but no border-radius and no shadow */
+.fr-bg {
+  width: 100%; height: 100%;
+  overflow: hidden;
+  /* Stage 19k — establishes the containing block for the inner
+     absolutely-positioned img/video that applyLayerVisuals sets
+     when layer.imageBox is non-null. Without this the img would
+     position relative to .layer-content (its grandparent) and
+     escape the frame slot. */
+  position: relative;
+}
+/* Stage 19k — same containing-block trick for every frame's image
+   slot, so a baked imageBox lands inside the slot, not the layer. */
+.fr-none,
+.fr-browser .body,
+.fr-phone .screen,
+.fr-laptop .content,
+.fr-tablet .screen { position: relative; }
+.fr-bg img, .fr-bg video {
+  width: 100%; height: 100%; display: block; object-fit: cover;
+  /* Stage 19h — quality hint for high-res bg sources. Browsers
+     default to bilinear which can look soft when a 4K source gets
+     down-scaled to a 1600×1200 canvas. `high-quality` opts into the
+     better algorithm where supported (Chromium 105+, Safari TP).
+     NOTE: do NOT add `-webkit-optimize-contrast` here — that flag is
+     a misnomer and actually forces nearest-neighbor in Chromium,
+     making the image look WORSE for photographic bg images. */
+  image-rendering: auto;
+  image-rendering: high-quality;
+}
+
+/* All frames render video the same way as img — same object-fit */
+.fr-browser .body video,
+.fr-phone .screen video,
+.fr-laptop .content video,
+.fr-tablet .screen video,
+.fr-none video { width: 100%; height: 100%; display: block; object-fit: cover; }
+
+/* Stage 18.2 — video picker thumbs need a ▶ badge so the user knows
+   a tile is a video, not just a still. */
+.pick-thumb.is-video {
+  background-color: #1d1d1f;  /* dark fallback if poster fails */
+}
+.pick-thumb.is-video::after {
+  content: '▶';
+  position: absolute;
+  inset: auto 4px 4px auto;
+  background: rgba(0,0,0,0.7);
+  color: #fff;
+  font-size: 9px;
+  padding: 1px 4px;
+  border-radius: 3px;
+  pointer-events: none;
+}
+.pick-thumb { position: relative; }
+.pick-thumb video {
+  width: 100%; height: 100%;
+  object-fit: cover;
+  display: block;
+  border-radius: inherit;
+  pointer-events: none;
+}
+
+/* Stage 19l — export FAB redesigned.
+   Primary export = indigo (matches brand); secondary export
+   (WebM) = subtle ghost button. No more gradient amber. */
+.fab-export {
+  position: absolute; bottom: 18px; right: 18px;
+  padding: 11px 18px;
+  background: var(--accent);
+  color: #fff;
+  border: none;
+  border-radius: var(--r-lg);
+  font-size: 12px; font-weight: 600;
+  cursor: pointer;
+  letter-spacing: -0.005em;
+  z-index: 50;
+  box-shadow:
+    0 0 0 1px rgba(255, 255, 255, 0.08) inset,
+    0 1px 0 rgba(255, 255, 255, 0.06) inset,
+    0 12px 30px var(--accent-glow);
+  transition: transform var(--t-fast) var(--ease-out),
+              background var(--t-fast) var(--ease-out),
+              box-shadow var(--t-fast) var(--ease-out);
+}
+.fab-export:hover {
+  background: var(--accent-strong);
+  transform: translateY(-1px);
+  box-shadow:
+    0 0 0 1px rgba(255, 255, 255, 0.10) inset,
+    0 16px 36px var(--accent-glow);
+}
+.fab-export:active { transform: translateY(0); background: var(--accent-deep); }
+.fab-export:disabled { opacity: 0.5; cursor: progress; transform: none; }
+.fab-export--ghost {
+  background: var(--surface-2);
+  color: var(--ink-1);
+  box-shadow:
+    0 0 0 1px var(--line-strong) inset,
+    0 8px 22px rgba(0, 0, 0, 0.30);
+}
+.fab-export--ghost:hover {
+  background: var(--surface-3);
+  box-shadow:
+    0 0 0 1px var(--accent-edge) inset,
+    0 12px 28px rgba(0, 0, 0, 0.35);
+}
+.fab-export--ghost:active { background: var(--surface-4); }
+
+.no-selection {
+  color: var(--ink-3);
+  font-size: 11px;
+  letter-spacing: -0.005em;
+  padding: 16px 0;
+  text-align: center;
+}
+
+.hint-bar {
+  position: absolute;
+  bottom: 18px; left: 18px;
+  background: rgba(19, 19, 22, 0.85);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 12px;
+  font-family: 'Geist Mono', monospace;
+  font-size: 10px;
+  color: var(--text-tertiary);
+  z-index: 50;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+}
+.hint-bar kbd {
+  background: var(--bg-tertiary);
+  padding: 1px 5px;
+  border-radius: 3px;
+  border: 1px solid var(--border-strong);
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 9px;
+}
+</style>
+</head>
+<body>
+
+<div class="app">
+  {# ─── Left sidebar ─────────────────────────────── #}
+  <aside class="sidebar sidebar-left">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">M</div>
+      <div>
+        <div class="brand-name">Mockup Studio</div>
+        <div class="brand-tag">v1.0 · for designers</div>
+      </div>
+    </div>
+
+    <div class="section">
+      <div class="section-label">Canvas</div>
+      <select id="presetSelect" class="select" style="margin-bottom:8px">
+        <option value="1600x1200">Dribbble shot · 1600 × 1200</option>
+        <option value="800x600">Dribbble teaser · 800 × 600</option>
+        <option value="1080x1080">Instagram square · 1080 × 1080</option>
+        <option value="1080x1350">Instagram portrait · 1080 × 1350</option>
+        <option value="1600x900">Twitter/X · 1600 × 900</option>
+        <option value="1200x630">Open Graph · 1200 × 630</option>
+        <option value="1920x1080">Full HD · 1920 × 1080</option>
+        <option value="2560x1440">2K · 2560 × 1440</option>
+        <option value="3840x2160">4K · 3840 × 2160</option>
+        <option value="custom">— custom —</option>
+      </select>
+      <div class="field-row">
+        <label>W</label>
+        <input id="canvasW" class="num-input" type="number" min="200" max="6000" value="1600">
+        <label>H</label>
+        <input id="canvasH" class="num-input" type="number" min="200" max="6000" value="1200">
+      </div>
+    </div>
+
+    <div class="section">
+      <div class="section-label">Background</div>
+      <div class="bg-grid" id="gradientGrid"></div>
+      <div style="margin-top:10px;font-size:9px;color:var(--text-tertiary);text-transform:uppercase;letter-spacing:1.5px">Or click an image to use as bg layer</div>
+      <div id="bgImagePicker" class="image-picker" style="margin-top:6px">
+        <div class="pick-loading">loading…</div>
+      </div>
+      {# Stage 19h — Match BG resolution. The canvas defaults to
+         1600×1200; a 4K bg image gets down-scaled to fit and looks
+         softer than the source. This button sets canvas dims to the
+         current bg image's natural size so it renders 1:1. #}
+      <button class="btn-secondary" id="matchBgResBtn"
+              style="margin-top:8px;width:100%;display:none">
+        ⤢ Match BG resolution (<span id="matchBgResHint">—</span>)
+      </button>
+      <p style="font-size:9px;color:var(--text-tertiary);margin-top:6px;line-height:1.4">
+        Background image becomes a draggable layer at z=0. Select it from the
+        Layers panel to move / scale / rotate it like any other layer.
+      </p>
+    </div>
+
+    {# ─── Stage 19c — Canvas Bg Effects ─────────────────────────── #}
+    <div class="section">
+      <div class="section-label">Bg Effects</div>
+      <div class="slider-row">
+        <div class="slider-label"><span>Noise</span><span class="slider-value"><span id="bgNoiseVal">0</span>%</span></div>
+        <input type="range" id="bgNoiseSlider" min="0" max="100" value="0">
+      </div>
+      <div class="slider-row" style="margin-top:6px">
+        <div class="slider-label"><span>Blur</span><span class="slider-value"><span id="bgBlurVal">0</span>px</span></div>
+        <input type="range" id="bgBlurSlider" min="0" max="40" value="0">
+      </div>
+      <p style="font-size:9px;color:var(--text-tertiary);margin-top:6px;line-height:1.4">
+        Noise = monochrome grain overlay on the canvas. Blur only affects the
+        bg image (gradients have nothing to blur).
+      </p>
+    </div>
+
+    {# ─── Stage 19d — Shadow Scene overlays ─────────────────────── #}
+    <div class="section">
+      <div class="section-label">Scene</div>
+      <div class="fx-row" id="sceneRow">
+        <button class="fx-card active" data-scene="none">None</button>
+        <button class="fx-card" data-scene="shadow">Shadow</button>
+        <button class="fx-card" data-scene="shapes">Shapes</button>
+      </div>
+      <div class="fx-toggle-row" id="scenePosRow">
+        <button class="fx-toggle active" data-scene-pos="underlay">Underlay</button>
+        <button class="fx-toggle" data-scene-pos="overlay">Overlay</button>
+      </div>
+      <div class="slider-row" style="margin-top:8px">
+        <div class="slider-label"><span>Strength</span><span class="slider-value"><span id="sceneStrengthVal">50</span>%</span></div>
+        <input type="range" id="sceneStrengthSlider" min="0" max="100" value="50">
+      </div>
+    </div>
+
+    {# ─── Stage 19e — VFX presets ───────────────────────────────── #}
+    <div class="section">
+      <div class="section-label">VFX</div>
+      <div class="fx-row" id="vfxRow" style="flex-wrap:wrap">
+        <button class="fx-card active" data-vfx="none">None</button>
+        <button class="fx-card" data-vfx="vignette">Vignette</button>
+        <button class="fx-card" data-vfx="grain">Grain</button>
+      </div>
+      <div class="fx-row" style="margin-top:6px">
+        <button class="fx-card" data-vfx="chromatic">Chromatic</button>
+        <button class="fx-card" data-vfx="tilt_shift">Tilt-shift</button>
+      </div>
+    </div>
+
+    {# ─── Stage 19f — Drafts & Folders ──────────────────────────── #}
+    <div class="section">
+      <div class="section-label">Drafts</div>
+      <div style="display:flex;gap:6px;margin-bottom:8px">
+        <button class="btn-primary" id="saveDraftBtn" style="flex:1">💾 Save</button>
+        <button class="btn-secondary" id="newFolderBtn" title="New folder">📁+</button>
+      </div>
+      <input type="text" class="url-input" id="currentDraftName"
+             placeholder="Untitled mockup" style="margin-bottom:8px">
+      <select id="draftFolderPick" class="select" style="margin-bottom:8px">
+        <option value="">— Unfiled —</option>
+      </select>
+      <div id="draftsTree" style="max-height:280px;overflow-y:auto;font-size:11px">
+        <div class="pick-loading">loading drafts…</div>
+      </div>
+    </div>
+  </aside>
+
+  {# ─── Center: Canvas + toolbar ─────────────────── #}
+  <main class="canvas-area">
+    <div class="canvas-toolbar">
+      <span class="chip"><strong id="dimChip">1600×1200</strong></span>
+      <div class="divider"></div>
+      <button class="zoom-btn" id="zoomOutBtn" title="Zoom out">−</button>
+      <span class="zoom-display" id="zoomChip">100%</span>
+      <button class="zoom-btn" id="zoomInBtn" title="Zoom in">+</button>
+      <div class="divider"></div>
+      <button class="btn-secondary" id="zoomFitBtn" title="Fit canvas to viewport">⤢ Fit</button>
+      <button class="btn-secondary" id="zoom100Btn" title="Zoom 100%">100%</button>
+    </div>
+
+    <div class="canvas-viewport" id="canvasViewport">
+      <div class="canvas-spacer">
+        <div class="canvas-outer" id="canvasOuter">
+          <div id="canvas">
+            <div class="empty-canvas" id="emptyHint">
+              <div class="empty-glyph" aria-hidden="true"></div>
+              <div class="empty-title">Start your composition</div>
+              <div class="empty-sub">Pick a background on the left, then hit <em>+ Add layer</em> to drop in a screenshot.</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="hint-bar">
+      <kbd>↑↓←→</kbd> nudge 1px ·
+      <kbd>Shift</kbd> + arrows nudge 10px ·
+      <kbd>Del</kbd> delete ·
+      <kbd>Ctrl+D</kbd> duplicate
+    </div>
+
+    <div style="position:absolute;bottom:18px;right:18px;display:flex;gap:8px;z-index:50">
+      <button class="fab-export" id="exportBtn" style="position:static">Export PNG</button>
+      <button class="fab-export fab-export--ghost" id="exportVideoBtn" style="position:static" title="Record a 5s WebM video of the canvas">Record WebM</button>
+    </div>
+  </main>
+
+  {# ─── Right sidebar ────────────────────────────── #}
+  <aside class="sidebar sidebar-right">
+    <div class="section">
+      <div class="section-label">Layers</div>
+      <div style="display:flex;gap:6px;margin-bottom:10px">
+        <button class="btn-primary" id="addLayerBtn">+ Add layer</button>
+      </div>
+      <div class="layer-list" id="layerList">
+        <div class="empty-layers">no layers yet</div>
+      </div>
+    </div>
+
+    <div class="section">
+      <div class="section-label">Selected layer</div>
+      <div id="layerControls">
+        <div class="no-selection">no layer selected</div>
+      </div>
+    </div>
+  </aside>
+</div>
+
+<script>
+//
+// ─── State ───────────────────────────────────────────────────────────
+// Single source of truth. The bgLayer slot is separate from `layers`
+// so the user can swap backgrounds (gradient ⇄ image) without affecting
+// the rest of the composition.
+//
+const state = {
+  canvas: { width: 1600, height: 1200 },
+  bgGradient: null,    // CSS background string when type is gradient
+  bgLayer: null,       // { image, x, y, width, height, rotate, scale } when image
+  layers: [],          // [{id, frame, image, x, y, width, height, rotate, scale, z, locked, radius, shadow, style, crop}]
+  selectedId: null,    // 'BG' for bgLayer, or 'L<n>' for a regular layer
+  availableImages: [],
+  zoom: 0.4,           // user-controlled, default fits most screens
+  fitToWindow: true,   // when true, zoom auto-recalculates on resize
+
+  // ─── Stage 19c — Canvas BG Effects ─────────────────────────────
+  // Noise overlay 0-100% (SVG turbulence pattern, opacity = noise/100).
+  // Blur 0-40px applies CSS filter:blur() to bg layer / bg image only
+  // (gradients have no detail to blur). backdrop-filter intentionally
+  // avoided — html-to-image can't capture it for export.
+  bgNoise: 0,
+  bgBlur: 0,
+
+  // ─── Stage 19d — Shadow Scene overlays ─────────────────────────
+  // Canvas-wide soft-shadow textures. 'underlay' sits between bg and
+  // layers (behind your shots), 'overlay' on top (atmospheric tint).
+  shadowScene: 'none',                // 'none' | 'shadow' | 'shapes'
+  shadowScenePosition: 'underlay',    // 'underlay' | 'overlay'
+  shadowSceneStrength: 50,            // 0-100
+
+  // ─── Stage 19e — VFX preset ────────────────────────────────────
+  // Single canvas-wide visual effect overlay.
+  vfx: 'none',                        // 'none' | 'vignette' | 'grain' | 'chromatic' | 'tilt_shift'
+
+  // ─── Stage 19i — On-canvas crop mode ───────────────────────────
+  // When cropMode=true and cropTargetId points at a layer, that
+  // layer shows amber crop handles instead of resize handles.
+  // Toggle via the ✂ button in the quick-actions row, or Esc.
+  cropMode: false,
+  cropTargetId: null,
+  // Stage 19k — pre-bake snapshot, captured on enterCropMode and
+  // used by exitCropMode({commit:false}) to restore on Cancel.
+  // Holds {x, y, width, height, crop, imageBox}.
+  cropSnapshot: null,
+};
+
+let nextId = 1;
+const newId = () => `L${nextId++}`;
+
+//
+// ─── Backgrounds ─────────────────────────────────────────────────────
+//
+const gradients = [
+  { name: 'Noir',   value: 'linear-gradient(135deg, #1a1a2e 0%, #16213e 50%, #0f3460 100%)' },
+  { name: 'Cyber',  value: 'linear-gradient(135deg, #2d1b4e 0%, #6b1d8a 50%, #1a0033 100%)' },
+  { name: 'Sunset', value: 'linear-gradient(135deg, #ff6b6b 0%, #ee5a52 30%, #ff8e3c 70%, #ffc371 100%)' },
+  { name: 'Ocean',  value: 'linear-gradient(135deg, #0093e9 0%, #80d0c7 100%)' },
+  { name: 'MeshA',  value: 'radial-gradient(circle at 20% 20%, #ff006e 0%, transparent 50%), radial-gradient(circle at 80% 80%, #3a86ff 0%, transparent 50%), radial-gradient(circle at 50% 50%, #8338ec 0%, transparent 50%), #0a0a1a' },
+  { name: 'MeshB',  value: 'radial-gradient(circle at 30% 30%, #f72585 0%, transparent 60%), radial-gradient(circle at 70% 70%, #4cc9f0 0%, transparent 60%), #1a0033' },
+  { name: 'Wine',   value: 'linear-gradient(135deg, #2c0a14 0%, #4a0d1e 50%, #6f1430 100%)' },
+  { name: 'Forest', value: 'linear-gradient(135deg, #0f2027 0%, #203a43 50%, #2c5364 100%)' },
+  { name: 'Bone',   value: '#ede5d3' },
+  { name: 'Coal',   value: '#0a0a0c' },
+  { name: 'Cream',  value: '#f5e9d3' },
+  { name: 'Dawn',   value: 'linear-gradient(135deg, #fceabb 0%, #f8b500 100%)' },
+];
+state.bgGradient = gradients[0].value;
+
+function setGradientBg(value) {
+  state.bgGradient = value;
+  state.bgLayer = null;  // image bg removed when gradient picked
+  if (state.selectedId === 'BG') state.selectedId = null;
+  renderAll();
+  // Stage 19h — no bg image, hide the resolution-match button.
+  const mb = document.getElementById('matchBgResBtn');
+  if (mb) mb.style.display = 'none';
+}
+
+function setImageBg(url) {
+  // Create or replace the bg layer. Default sized to canvas, centered.
+  state.bgLayer = {
+    image: url,
+    x: 0,
+    y: 0,
+    width: state.canvas.width,
+    height: state.canvas.height,
+    rotate: 0,
+    scale: 1,
+  };
+  // Don't clear gradient — it shows through transparent areas if the
+  // user shrinks the bg image. That's a feature, not a bug.
+  renderAll();
+  // Stage 19h — refresh the "Match BG resolution" hint with the
+  // image's true natural size so the user knows what they'll get.
+  _updateMatchBgResButton();
+}
+
+// ─── Stage 19h — Match BG resolution helper ───────────────────────
+//
+// The canvas defaults to 1600×1200 but the user often drops in 4K
+// (3840×2160) or higher screenshots. object-fit:cover then shrinks
+// the bg to fit the canvas, losing ~75% of source pixels — hence
+// "looks weaker than the actual file" (user report 2026-05-28).
+//
+// This button surfaces the source's natural dimensions and, on
+// click, bumps the canvas to match so the bg renders 1:1.
+function _updateMatchBgResButton() {
+  const btn = document.getElementById('matchBgResBtn');
+  const hint = document.getElementById('matchBgResHint');
+  if (!btn || !hint) return;
+  if (!state.bgLayer || !state.bgLayer.image) {
+    btn.style.display = 'none';
+    return;
+  }
+  // Probe the image's natural dims by loading it off-DOM. Videos
+  // skip this since the canvas is sized for stills, not playback.
+  const url = state.bgLayer.image;
+  if (/\.(mp4|webm|mov|m4v)$/i.test(url) || url.startsWith('data:video/')) {
+    btn.style.display = 'none';
+    return;
+  }
+  const probe = new Image();
+  probe.onload = () => {
+    const w = probe.naturalWidth, h = probe.naturalHeight;
+    if (!w || !h) { btn.style.display = 'none'; return; }
+    // Already matches? Hide the button.
+    if (w === state.canvas.width && h === state.canvas.height) {
+      btn.style.display = 'none';
+      return;
+    }
+    btn.style.display = '';
+    hint.textContent = `${w}×${h}`;
+    btn.onclick = () => {
+      state.canvas.width = w;
+      state.canvas.height = h;
+      // Mirror into the dim inputs so the user sees the change.
+      const cw = document.getElementById('canvasW');
+      const ch = document.getElementById('canvasH');
+      if (cw) cw.value = w;
+      if (ch) ch.value = h;
+      // Re-size the bg layer to fill the new canvas at native res.
+      if (state.bgLayer) {
+        state.bgLayer.width = w;
+        state.bgLayer.height = h;
+        state.bgLayer.x = 0;
+        state.bgLayer.y = 0;
+      }
+      // Refit so the bigger canvas still fits the viewport.
+      if (state.fitToWindow) state.zoom = fitZoom();
+      renderAll();
+      btn.style.display = 'none';
+    };
+  };
+  probe.onerror = () => { btn.style.display = 'none'; };
+  probe.src = url;
+}
+
+function renderGradientGrid() {
+  const grid = document.getElementById('gradientGrid');
+  grid.innerHTML = '';
+  gradients.forEach(bg => {
+    const sw = document.createElement('div');
+    sw.className = 'bg-swatch' + (state.bgGradient === bg.value && !state.bgLayer ? ' active' : '');
+    sw.style.background = bg.value;
+    sw.dataset.name = bg.name;
+    sw.onclick = () => setGradientBg(bg.value);
+    grid.appendChild(sw);
+  });
+}
+
+//
+// ─── Image library ──────────────────────────────────────────────────
+//
+async function loadImages() {
+  try {
+    const r = await fetch('/mockup-studio/api/images');
+    const json = await r.json();
+    state.availableImages = json.images || [];
+  } catch (e) {
+    console.error('Failed to load images', e);
+    state.availableImages = [];
+  }
+  renderBgImagePicker();
+  renderLayerControls();
+}
+
+// ─── Stage 19j — Resize a layer to match its source media's aspect ─
+//
+// User feedback 2026-05-28: new layers always render at a fixed
+// 600×450 box regardless of what image gets dropped in, so a tall
+// phone screenshot ends up squished / letterboxed inside a wide
+// box.
+//
+// This helper probes the image's (or video's) natural resolution
+// then scales the layer to match the source aspect ratio. We cap
+// the resulting dims to the canvas so a 4K screenshot doesn't
+// produce a layer bigger than the working area.
+function _resizeLayerToMedia(layer, url) {
+  if (!url || !layer) return;
+  const isVid = (typeof isVideoSrc === 'function') && isVideoSrc(url);
+  const fit = (w, h) => {
+    if (!w || !h) return;
+    const cw = state.canvas.width, ch = state.canvas.height;
+    // Don't upscale beyond natural size; cap each dim at the canvas.
+    const k = Math.min(cw / w, ch / h, 1);
+    const nw = Math.max(40, Math.round(w * k));
+    const nh = Math.max(30, Math.round(h * k));
+    layer.width = nw; layer.height = nh;
+    // Keep layer inside canvas if the new dims push it past the edge.
+    if (layer.x + nw > cw) layer.x = Math.max(0, Math.round((cw - nw) / 2));
+    if (layer.y + nh > ch) layer.y = Math.max(0, Math.round((ch - nh) / 2));
+    // Re-paint just the affected stage if this layer is the selected
+    // one, otherwise wait for the next render cycle.
+    if (typeof updateSelectedLayerStage === 'function' && state.selectedId === layer.id) {
+      updateSelectedLayerStage();
+    } else if (typeof renderCanvas === 'function') {
+      renderCanvas();
+    }
+    if (typeof syncInputs === 'function' && state.selectedId === layer.id) syncInputs(layer);
+  };
+  if (isVid) {
+    const v = document.createElement('video');
+    v.muted = true; v.preload = 'metadata';
+    v.onloadedmetadata = () => fit(v.videoWidth, v.videoHeight);
+    v.onerror = () => {};
+    v.src = url;
+  } else {
+    const im = new Image();
+    im.onload = () => fit(im.naturalWidth, im.naturalHeight);
+    im.onerror = () => {};
+    im.src = url;
+  }
+}
+
+function _buildPickerThumb(media, onClick, isActive) {
+  // Stage 18.2 — videos can't be set via background-image, so we
+  // mount a <video> element inside the thumb instead. preload=metadata
+  // means the browser fetches the first frame as a poster but won't
+  // download the full file (cheap for grids of 100+ items).
+  const t = document.createElement('div');
+  t.className = 'pick-thumb' + (isActive ? ' active' : '') + (media.type === 'video' ? ' is-video' : '');
+  t.title = media.name + (media.type === 'video' ? ' (video)' : '');
+  if (media.type === 'video') {
+    t.innerHTML = `<video src="${media.url}" muted preload="metadata"></video>`;
+  } else {
+    t.style.backgroundImage = `url("${media.url}")`;
+  }
+  t.onclick = onClick;
+  return t;
+}
+
+function renderBgImagePicker() {
+  const picker = document.getElementById('bgImagePicker');
+  picker.innerHTML = '';
+  if (!state.availableImages.length) {
+    picker.innerHTML = '<div class="pick-loading">drop images/videos into ControlRoom/images/</div>';
+    return;
+  }
+  state.availableImages.forEach(media => {
+    const isActive = state.bgLayer && state.bgLayer.image === media.url;
+    picker.appendChild(_buildPickerThumb(media, () => setImageBg(media.url), isActive));
+  });
+}
+
+//
+// ─── Layers ─────────────────────────────────────────────────────────
+//
+function addLayer() {
+  const id = newId();
+  const w = Math.round(state.canvas.width * 0.4);
+  const h = Math.round(state.canvas.height * 0.5);
+  state.layers.push({
+    id, frame: 'browser', image: null,
+    x: Math.round((state.canvas.width - w) / 2),
+    y: Math.round((state.canvas.height - h) / 2),
+    rotate: 0, scale: 1, width: w, height: h,
+    z: state.layers.length + 1,
+    locked: false,
+    // Stage 18.8 — visual styling per layer
+    radius: 0,                 // px, clips layer to rounded rect
+    // Stage 18.10 — default shadow OFF. filter:drop-shadow re-rasterises
+    // the layer every frame and was a big chunk of the perceived lag
+    // when many layers had it on simultaneously. User opts in per-layer
+    // from the side panel.
+    shadow: 'none',
+    // Stage 19a — visual style preset; CSS bundle keyed in STYLE_PRESETS.
+    style: 'default',
+    // Stage 19b — per-side crop in percent (0-95 each side). Applied
+    // as clip-path:inset() on the inner .layer-content so resize
+    // handles (siblings of content) stay grabbable after crop.
+    crop: { top: 0, right: 0, bottom: 0, left: 0 },
+    // Stage 19i — per-corner border-radius (null = use master `radius`
+    // for all four corners). Each value 0-400px.
+    radiusCorners: null,
+    // Stage 19i — visible stroke around the layer (separate from
+    // border-radius). Rendered as inset box-shadow so it follows
+    // the corner geometry without changing the layer's bounds.
+    borderWidth: 0,
+    borderColor: '#000000',
+    // Stage 19k — fractional offset/scale of the inner image element
+    // relative to its container. null = fill normally (100% / 100%
+    // at 0,0). Non-null appears when bakeCrop() runs: the layer's
+    // width/height shrink to the visible region while the image
+    // keeps its pre-bake size, translated into negative space so
+    // the visible slice still aligns to (0, 0) of the new container.
+    //   { x, y, w, h } — all fractions of the container (post-bake)
+    imageBox: null,
+  });
+  state.selectedId = id;
+  renderAll();
+}
+
+function deleteLayer(id) {
+  if (id === 'BG') return;  // bg deleted via gradient picker
+  state.layers = state.layers.filter(l => l.id !== id);
+  if (state.selectedId === id) state.selectedId = null;
+  renderAll();
+}
+
+function duplicateLayer(id) {
+  const src = state.layers.find(l => l.id === id);
+  if (!src) return;
+  const copy = { ...src, id: newId(), x: src.x + 40, y: src.y + 40, z: state.layers.length + 1 };
+  state.layers.push(copy);
+  state.selectedId = copy.id;
+  renderAll();
+}
+
+function centerLayer(id) {
+  const l = id === 'BG' ? state.bgLayer : state.layers.find(x => x.id === id);
+  if (!l) return;
+  l.x = Math.round((state.canvas.width - l.width) / 2);
+  l.y = Math.round((state.canvas.height - l.height) / 2);
+  renderAll();
+}
+
+function bringToFront(id) {
+  const l = state.layers.find(x => x.id === id);
+  if (!l) return;
+  state.layers.sort((a, b) => a.z - b.z);
+  state.layers = state.layers.filter(x => x.id !== id);
+  state.layers.push(l);
+  state.layers.forEach((x, i) => x.z = i + 1);
+  renderAll();
+}
+
+function sendToBack(id) {
+  const l = state.layers.find(x => x.id === id);
+  if (!l) return;
+  state.layers.sort((a, b) => a.z - b.z);
+  state.layers = state.layers.filter(x => x.id !== id);
+  state.layers.unshift(l);
+  state.layers.forEach((x, i) => x.z = i + 1);
+  renderAll();
+}
+
+function moveLayerZ(id, dir) {
+  const idx = state.layers.findIndex(l => l.id === id);
+  if (idx < 0) return;
+  const swap = idx + dir;
+  if (swap < 0 || swap >= state.layers.length) return;
+  [state.layers[idx], state.layers[swap]] = [state.layers[swap], state.layers[idx]];
+  state.layers.forEach((l, i) => l.z = i + 1);
+  renderAll();
+}
+
+function selectLayer(id) {
+  state.selectedId = id;
+  renderLayerList();
+  renderLayerControls();
+  // Stage 18.5 — surgical update on the canvas (don't rebuild).
+  // The previous renderCanvas() call here was killing in-flight drags:
+  // it removed and re-created every .layer-stage element, orphaning
+  // the `stage` reference the drag closure was mutating, so the user
+  // saw nothing move until mouseup triggered the next render.
+  updateCanvasSelection();
+}
+
+function selectedLayerObj() {
+  if (state.selectedId === 'BG') return state.bgLayer;
+  return state.layers.find(l => l.id === state.selectedId) || null;
+}
+
+function isLayerLocked(id) {
+  if (id === 'BG') return false;
+  const l = state.layers.find(x => x.id === id);
+  return l ? !!l.locked : false;
+}
+
+//
+// ─── Zoom ───────────────────────────────────────────────────────────
+//
+function fitZoom() {
+  // Compute zoom that fits the canvas inside the current viewport.
+  const vp = document.getElementById('canvasViewport');
+  const pad = 80 * 2 + 40;
+  const availW = vp.clientWidth - pad;
+  const availH = vp.clientHeight - pad;
+  const zw = availW / state.canvas.width;
+  const zh = availH / state.canvas.height;
+  return Math.max(0.05, Math.min(zw, zh, 4));
+}
+
+function setZoom(z, keepFit = false) {
+  state.zoom = Math.max(0.05, Math.min(4, z));
+  state.fitToWindow = keepFit;
+  renderCanvas();
+}
+
+document.getElementById('zoomInBtn').onclick = () => setZoom(state.zoom * 1.25);
+document.getElementById('zoomOutBtn').onclick = () => setZoom(state.zoom / 1.25);
+document.getElementById('zoom100Btn').onclick = () => setZoom(1);
+document.getElementById('zoomFitBtn').onclick = () => setZoom(fitZoom(), true);
+
+//
+// ─── Rendering ──────────────────────────────────────────────────────
+//
+function renderCanvas() {
+  const canvas = document.getElementById('canvas');
+  const outer = document.getElementById('canvasOuter');
+  if (state.fitToWindow) state.zoom = fitZoom();
+
+  // Stage 18.2 — outer wrapper takes the VISUAL size (canvas * zoom)
+  // so the flex centering in the viewport uses true rendered dimensions.
+  // This is what fixes the "stuck at bottom-right" bug from v2.0/v2.1:
+  // previously the canvas layout box stayed at 1600x1200 even when
+  // scaled to 40%, so flex/grid centered a fat box and the visual
+  // content drifted off-center.
+  outer.style.width = (state.canvas.width * state.zoom) + 'px';
+  outer.style.height = (state.canvas.height * state.zoom) + 'px';
+
+  canvas.style.width = state.canvas.width + 'px';
+  canvas.style.height = state.canvas.height + 'px';
+  canvas.style.transform = `scale(${state.zoom})`;
+  canvas.style.background = state.bgGradient || '#0a0a0c';
+
+  // Empty hint visibility
+  const empty = document.getElementById('emptyHint');
+  if (empty) empty.style.display = (state.layers.length === 0 && !state.bgLayer) ? 'block' : 'none';
+
+  // Rebuild every layer-stage + canvas overlays. Remove old, add fresh.
+  Array.from(canvas.querySelectorAll('.layer-stage, .canvas-bg-fx, .canvas-scene-overlay, .canvas-vfx-overlay')).forEach(el => el.remove());
+
+  // Stage 19c — bg noise overlay (mix-blend-mode:overlay set in CSS).
+  // SVG turbulence pattern as a data URL so html-to-image can capture
+  // it without an external fetch. Opacity scales with state.bgNoise.
+  if (state.bgNoise > 0) {
+    const fx = document.createElement('div');
+    fx.className = 'canvas-bg-fx';
+    fx.style.opacity = (state.bgNoise / 100).toFixed(2);
+    fx.style.backgroundImage = `url("${_noiseDataUrl()}")`;
+    fx.style.backgroundRepeat = 'repeat';
+    fx.style.zIndex = '1';   // above bg layer (z=0), below regular layers (z>=1)
+    canvas.appendChild(fx);
+  }
+
+  // Stage 19d — shadow scene overlay. underlay sits at z=1 (above bg
+  // layer, below your shots); overlay at z=999 (above everything).
+  if (state.shadowScene && state.shadowScene !== 'none') {
+    const sc = document.createElement('div');
+    sc.className = 'canvas-scene-overlay';
+    sc.style.opacity = (state.shadowSceneStrength / 100).toFixed(2);
+    sc.style.backgroundImage = `url("${_sceneDataUrl(state.shadowScene)}")`;
+    sc.style.backgroundSize = 'cover';
+    sc.style.backgroundPosition = 'center';
+    sc.style.zIndex = state.shadowScenePosition === 'overlay' ? '999' : '1';
+    canvas.appendChild(sc);
+  }
+
+  // Stage 19e — VFX overlay (vignette / grain / chromatic / tilt-shift).
+  // Each preset is one DOM node with preset-specific CSS so the layer
+  // composition stays untouched.
+  if (state.vfx && state.vfx !== 'none') {
+    const vx = document.createElement('div');
+    vx.className = 'canvas-vfx-overlay';
+    vx.style.zIndex = '1000';
+    _applyVfxStyle(vx, state.vfx);
+    canvas.appendChild(vx);
+  }
+
+
+  // BG first (behind everything)
+  if (state.bgLayer) {
+    canvas.appendChild(renderLayerEl({ ...state.bgLayer, id: 'BG', frame: 'bg', z: 0 }, true));
+  }
+
+  // Then regular layers
+  state.layers.forEach(layer => canvas.appendChild(renderLayerEl(layer, false)));
+
+  // Toolbar chips
+  document.getElementById('dimChip').textContent = `${state.canvas.width}×${state.canvas.height}`;
+  document.getElementById('zoomChip').textContent = Math.round(state.zoom * 100) + '%';
+}
+
+// Stage 18.8 — per-layer visual presets.
+//
+// Shadows applied via filter:drop-shadow (not box-shadow) so the
+// shadow follows the actual painted shape — important when border-
+// radius clips the layer to a rounded rect or when a frame has
+// transparent regions (phone notch, browser chrome corners).
+const SHADOW_PRESETS = {
+  none: 'none',
+  sm:   'drop-shadow(0 4px 8px rgba(0,0,0,0.18))',
+  md:   'drop-shadow(0 10px 24px rgba(0,0,0,0.28))',
+  lg:   'drop-shadow(0 20px 50px rgba(0,0,0,0.38))',
+  xl:   'drop-shadow(0 40px 100px rgba(0,0,0,0.48))',
+};
+
+// Stage 19a — STYLE presets. Each preset is a bundle of CSS overrides
+// applied to the OUTER .layer-stage. Frame chrome (browser bar, phone
+// notch) still paints normally inside; the preset acts as the layer's
+// "skin" — glass effects sit AROUND the frame, outline replaces the
+// whole frame visual, etc. Best paired with frame: 'none' for the
+// pure glass / outline looks; on a browser frame they layer attractively.
+//
+// Implementation notes:
+//   - Properties returned as a plain object so we can clear them on
+//     style change (each call sets every key, even if to '').
+//   - backdrop-filter needs the -webkit- prefix for Safari; we set
+//     both. No-ops on browsers that don't support it.
+//   - The base SHADOW filter (from layer.shadow) is appended onto
+//     whatever the preset specifies, so users can stack a drop-shadow
+//     on a glass layer for depth.
+const STYLE_PRESET_KEYS = [
+  'default', 'glass_light', 'glass_dark',
+  'liquid_glass', 'inset_light', 'inset_dark',
+  'outline', 'border',
+];
+const STYLE_PRESETS = {
+  default: {
+    background: '', border: '', backdropFilter: '', WebkitBackdropFilter: '',
+    boxShadow: '',
+  },
+  glass_light: {
+    background: 'rgba(255,255,255,0.18)',
+    border: '1px solid rgba(255,255,255,0.35)',
+    backdropFilter: 'blur(22px) saturate(160%)',
+    WebkitBackdropFilter: 'blur(22px) saturate(160%)',
+    boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.5)',
+  },
+  glass_dark: {
+    background: 'rgba(20,22,28,0.42)',
+    border: '1px solid rgba(255,255,255,0.12)',
+    backdropFilter: 'blur(22px) saturate(160%)',
+    WebkitBackdropFilter: 'blur(22px) saturate(160%)',
+    boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.08)',
+  },
+  liquid_glass: {
+    background: 'linear-gradient(135deg, rgba(255,180,90,0.45), rgba(255,90,140,0.35), rgba(100,140,255,0.45))',
+    border: '1px solid rgba(255,255,255,0.3)',
+    backdropFilter: 'blur(30px) saturate(200%)',
+    WebkitBackdropFilter: 'blur(30px) saturate(200%)',
+    boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.4)',
+  },
+  inset_light: {
+    background: 'rgba(245,245,247,0.95)',
+    border: '1px solid rgba(0,0,0,0.06)',
+    backdropFilter: '', WebkitBackdropFilter: '',
+    boxShadow: 'inset 0 2px 8px rgba(0,0,0,0.12)',
+  },
+  inset_dark: {
+    background: 'rgba(28,30,36,0.95)',
+    border: '1px solid rgba(255,255,255,0.06)',
+    backdropFilter: '', WebkitBackdropFilter: '',
+    boxShadow: 'inset 0 2px 8px rgba(0,0,0,0.55)',
+  },
+  outline: {
+    background: 'transparent',
+    border: '2px solid rgba(255,255,255,0.55)',
+    backdropFilter: '', WebkitBackdropFilter: '',
+    boxShadow: '',
+  },
+  border: {
+    background: 'transparent',
+    border: '8px solid rgba(255,255,255,0.9)',
+    backdropFilter: '', WebkitBackdropFilter: '',
+    boxShadow: '',
+  },
+};
+
+// Stage 19a — BORDER corner presets. Three named radii for quick
+// access; the existing slider still gives fine control 0-200.
+const BORDER_PRESETS = { sharp: 0, curved: 12, round: 36 };
+
+// ─── Stage 19c — Noise pattern (SVG data URL) ─────────────────────
+// feTurbulence at high frequency = monochrome film grain. Memoised
+// so re-renders don't re-encode the same SVG every frame.
+let _NOISE_DATAURL_CACHE = null;
+function _noiseDataUrl() {
+  if (_NOISE_DATAURL_CACHE) return _NOISE_DATAURL_CACHE;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200">
+    <filter id="n"><feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="2" stitchTiles="stitch"/>
+      <feColorMatrix values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 1 0"/></filter>
+    <rect width="100%" height="100%" filter="url(#n)" opacity="0.85"/></svg>`;
+  _NOISE_DATAURL_CACHE = 'data:image/svg+xml;utf8,' + encodeURIComponent(svg);
+  return _NOISE_DATAURL_CACHE;
+}
+
+// ─── Stage 19d — Shadow Scene textures (SVG data URLs) ────────────
+// 'shadow' = soft diagonal shadow swathes (Dribbble standard).
+// 'shapes' = abstract floating geometric shadows.
+function _sceneDataUrl(kind) {
+  if (kind === 'shadow') {
+    // Two soft radial shadows top-right and bottom-left.
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1200">
+      <defs>
+        <radialGradient id="g1" cx="80%" cy="20%" r="55%">
+          <stop offset="0%" stop-color="#000" stop-opacity="0.55"/>
+          <stop offset="100%" stop-color="#000" stop-opacity="0"/>
+        </radialGradient>
+        <radialGradient id="g2" cx="15%" cy="85%" r="60%">
+          <stop offset="0%" stop-color="#000" stop-opacity="0.45"/>
+          <stop offset="100%" stop-color="#000" stop-opacity="0"/>
+        </radialGradient>
+      </defs>
+      <rect width="100%" height="100%" fill="url(#g1)"/>
+      <rect width="100%" height="100%" fill="url(#g2)"/></svg>`;
+    return 'data:image/svg+xml;utf8,' + encodeURIComponent(svg);
+  }
+  if (kind === 'shapes') {
+    // Three floating shadowed shapes (circle, square, blob).
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1200">
+      <defs>
+        <filter id="sh" x="-20%" y="-20%" width="140%" height="140%">
+          <feGaussianBlur stdDeviation="40"/></filter>
+      </defs>
+      <g filter="url(#sh)" fill="#000" fill-opacity="0.5">
+        <circle cx="220" cy="260" r="180"/>
+        <rect x="1100" y="180" width="320" height="320" rx="40" transform="rotate(18 1260 340)"/>
+        <ellipse cx="900" cy="950" rx="280" ry="180"/>
+      </g></svg>`;
+    return 'data:image/svg+xml;utf8,' + encodeURIComponent(svg);
+  }
+  return '';
+}
+
+// ─── Stage 19e — VFX preset CSS bundles ───────────────────────────
+// Applied to the overlay div in renderCanvas. Each preset rewrites
+// the relevant style props so swapping presets is clean.
+function _applyVfxStyle(el, kind) {
+  // Wipe any leftover styles from a previous preset first.
+  el.style.background = '';
+  el.style.backgroundImage = '';
+  el.style.boxShadow = '';
+  el.style.mixBlendMode = '';
+  el.style.opacity = '1';
+  if (kind === 'vignette') {
+    el.style.background = 'radial-gradient(ellipse at center, transparent 45%, rgba(0,0,0,0.85) 130%)';
+  } else if (kind === 'grain') {
+    // Stronger grain than the bg noise — higher opacity.
+    el.style.backgroundImage = `url("${_noiseDataUrl()}")`;
+    el.style.opacity = '0.35';
+    el.style.mixBlendMode = 'overlay';
+  } else if (kind === 'chromatic') {
+    // Cheap chromatic aberration — two coloured edge bleeds.
+    el.style.boxShadow = 'inset 4px 0 0 rgba(255,0,90,0.18), inset -4px 0 0 rgba(0,200,255,0.18)';
+  } else if (kind === 'tilt_shift') {
+    // Top & bottom edge blur via gradient masks.
+    el.style.background = 'linear-gradient(to bottom, rgba(0,0,0,0.35) 0%, transparent 25%, transparent 75%, rgba(0,0,0,0.35) 100%)';
+  }
+}
+
+
+function applyLayerVisuals(stage, layer) {
+  // Stage 19i — refactor: clipped visuals live on `.layer-content`
+  // (a child of stage), NOT on stage itself. Handles are siblings
+  // of content (also inside stage) so they escape the clip-path
+  // and stay visible after the user crops. Without this split, a
+  // bottom-crop would render the layer's south resize handle into
+  // the clipped region and the user could no longer grab it.
+  const content = stage.querySelector('.layer-content');
+  const target = content || stage;   // graceful fallback
+
+  // Shadow stays on the stage so it surrounds the clipped+rounded
+  // content shape correctly (drop-shadow follows alpha mask).
+  stage.style.filter = SHADOW_PRESETS[layer.shadow] || SHADOW_PRESETS.none;
+
+  // border-radius on content → clips frame chrome + media + bg.
+  // Stage 19i — per-corner radii via layer.radiusCorners (default
+  // null = use the master `layer.radius` for all four corners).
+  const master = Math.max(0, Math.min(400, parseInt(layer.radius, 10) || 0));
+  const rc = layer.radiusCorners;
+  if (rc && (rc.tl || rc.tr || rc.br || rc.bl)) {
+    const tl = Math.max(0, Math.min(400, parseInt(rc.tl, 10) || 0));
+    const tr = Math.max(0, Math.min(400, parseInt(rc.tr, 10) || 0));
+    const br = Math.max(0, Math.min(400, parseInt(rc.br, 10) || 0));
+    const bl = Math.max(0, Math.min(400, parseInt(rc.bl, 10) || 0));
+    target.style.borderRadius = `${tl}px ${tr}px ${br}px ${bl}px`;
+  } else {
+    target.style.borderRadius = master + 'px';
+  }
+  target.style.overflow = (master > 0 || (rc && (rc.tl || rc.tr || rc.br || rc.bl))) ? 'hidden' : '';
+
+  // Stage 19a — apply STYLE preset CSS bundle on content (so the
+  // background gets clipped with the rest, not bleeding through).
+  const preset = STYLE_PRESETS[layer.style] || STYLE_PRESETS.default;
+  for (const [prop, val] of Object.entries(preset)) {
+    target.style[prop] = val;
+  }
+
+  // Stage 19i — Border stroke (separate from radius). Renders as a
+  // box-shadow inset so it stacks above clip-path's rendered region
+  // without changing the layer's geometry.
+  const bw = Math.max(0, Math.min(40, parseInt(layer.borderWidth, 10) || 0));
+  const bc = layer.borderColor || '#000000';
+  if (bw > 0) {
+    // Compose with whatever box-shadow the style preset already set
+    // (e.g. Glass presets), otherwise just the stroke.
+    const existing = target.style.boxShadow || '';
+    const stroke = `inset 0 0 0 ${bw}px ${bc}`;
+    target.style.boxShadow = existing && !existing.includes(stroke) ? `${stroke}, ${existing}` : stroke;
+  }
+
+  // Stage 19b.1 → 19i: crop clip-path moves to content so handles
+  // (siblings of content inside stage) are NEVER clipped. User
+  // reported handle disappearance after crop 2026-05-28.
+  const c = layer.crop || { top: 0, right: 0, bottom: 0, left: 0 };
+  const t = Math.max(0, Math.min(95, parseFloat(c.top)    || 0));
+  const r2 = Math.max(0, Math.min(95, parseFloat(c.right)  || 0));
+  const b = Math.max(0, Math.min(95, parseFloat(c.bottom) || 0));
+  const l = Math.max(0, Math.min(95, parseFloat(c.left)   || 0));
+  const any = (t || r2 || b || l);
+  target.style.clipPath = any ? `inset(${t}% ${r2}% ${b}% ${l}%)` : '';
+  // Wipe any stage-level clip-path left from the Stage 19b.1
+  // implementation so reloaded drafts render cleanly.
+  if (stage.style.clipPath) stage.style.clipPath = '';
+
+  // Stage 19k — apply layer.imageBox to the inner <img>/<video>.
+  // When a crop has been baked, the image is sized larger than its
+  // container and translated into negative space so the visible
+  // slice aligns with (0, 0) of the container. imageBox stores
+  // those offsets as fractions of the container so resizing the
+  // layer scales the image proportionally — same visible slice.
+  const media = stage.querySelector('img, video');
+  if (media) {
+    if (media.style.clipPath) media.style.clipPath = '';  // legacy wipe
+    const box = layer.imageBox;
+    if (box) {
+      media.style.position = 'absolute';
+      media.style.left   = (box.x * 100) + '%';
+      media.style.top    = (box.y * 100) + '%';
+      media.style.width  = (box.w * 100) + '%';
+      media.style.height = (box.h * 100) + '%';
+    } else {
+      // Reset to CSS defaults so a normal (un-baked) layer renders
+      // through the .fr-bg / .fr-none CSS rules unchanged.
+      media.style.position = '';
+      media.style.left = '';
+      media.style.top = '';
+      media.style.width = '';
+      media.style.height = '';
+    }
+  }
+}
+
+// ─── Stage 19k — Bake the current crop into layer geometry ────────
+//
+// User asked (2026-05-28) for crop to behave like Photoshop: after
+// the user is done cropping, the layer becomes the cropped result.
+// That means its width/height/x/y change to match the visible
+// region; the source image keeps its pre-bake size, translated
+// into negative space so the same pixels still show; and
+// layer.crop resets to zero.
+//
+// Why this is necessary: the previous "crop is always live as a
+// clip-path" model meant resize handles and the dashed selection
+// outline kept rendering at the original (pre-crop) bounds because
+// that's still where layer.width/height pointed. Baking makes the
+// container box == visible box → handles + outline naturally land
+// at the right place.
+function bakeCrop(layer) {
+  if (!layer || !layer.crop) return;
+  const c = layer.crop;
+  const L = Math.max(0, Math.min(95, parseFloat(c.left)   || 0));
+  const R = Math.max(0, Math.min(95, parseFloat(c.right)  || 0));
+  const T = Math.max(0, Math.min(95, parseFloat(c.top)    || 0));
+  const B = Math.max(0, Math.min(95, parseFloat(c.bottom) || 0));
+  if (!L && !R && !T && !B) return;   // nothing to bake
+
+  const oldW = layer.width;
+  const oldH = layer.height;
+  const cropLeftPx = oldW * L / 100;
+  const cropTopPx  = oldH * T / 100;
+  const newW = Math.max(40, Math.round(oldW * (1 - L/100 - R/100)));
+  const newH = Math.max(30, Math.round(oldH * (1 - T/100 - B/100)));
+
+  // Shift x,y so the visible top-left stays at the same canvas spot.
+  layer.x = Math.round(layer.x + cropLeftPx);
+  layer.y = Math.round(layer.y + cropTopPx);
+  layer.width = newW;
+  layer.height = newH;
+
+  // Compose the new imageBox with any previous one. Math:
+  //   prev imageBox spans (prev.x*oldW, prev.y*oldH) to
+  //     (prev.x*oldW + prev.w*oldW, prev.y*oldH + prev.h*oldH) in
+  //     old container coords.
+  //   New container starts at (cropLeftPx, cropTopPx) of the old.
+  //   So in NEW container coords, image's new origin is
+  //     (prev.x*oldW - cropLeftPx, prev.y*oldH - cropTopPx)
+  //     and size is (prev.w*oldW, prev.h*oldH).
+  //   Convert to fractions of newW/newH and store.
+  const prev = layer.imageBox || { x: 0, y: 0, w: 1, h: 1 };
+  layer.imageBox = {
+    x: ((prev.x * oldW) - cropLeftPx) / newW,
+    y: ((prev.y * oldH) - cropTopPx) / newH,
+    w: (prev.w * oldW) / newW,
+    h: (prev.h * oldH) / newH,
+  };
+
+  // Reset crop — it's been folded into geometry + imageBox.
+  layer.crop = { top: 0, right: 0, bottom: 0, left: 0 };
+}
+
+function renderLayerEl(layer, isBg) {
+  const stage = document.createElement('div');
+  const sel = state.selectedId === layer.id;
+  stage.className = 'layer-stage' + (sel ? ' selected' : '') + (isBg ? ' bg-stage' : '');
+  stage.dataset.id = layer.id;
+  // Position via transform:translate3d, GPU-promoted (Stage 18.4).
+  // BG ignores layer.x/y/rotate/scale and is pinned to (0,0) at full
+  // canvas dimensions (Stage 18.8 — bg is a true backdrop, not a
+  // moveable layer anymore).
+  if (isBg) {
+    stage.style.width = state.canvas.width + 'px';
+    stage.style.height = state.canvas.height + 'px';
+    stage.style.transform = 'translate3d(0, 0, 0)';
+    stage.style.pointerEvents = 'none';   // clicks pass through to deselect
+    // Stage 19c — blur applies only to the bg image. CSS filter (not
+    // backdrop-filter) so html-to-image captures it on export.
+    if (state.bgBlur > 0) stage.style.filter = `blur(${state.bgBlur}px)`;
+  } else {
+    stage.style.width = layer.width + 'px';
+    stage.style.height = layer.height + 'px';
+    stage.style.transform = composeTransform(layer);
+  }
+  stage.style.zIndex = isBg ? 0 : (layer.z || 1);
+
+  // Stage 19i — wrap frame HTML in `.layer-content` so clip-path
+  // (crop) and overflow:hidden (radius) apply only to the visual
+  // content, NOT to the resize/crop handles that sit as siblings
+  // inside the stage. This is the fix for the "handles disappear
+  // after crop" bug reported 2026-05-28.
+  // MUST set innerHTML BEFORE applyLayerVisuals so the helper can
+  // find the .layer-content child to apply clip-path / radius to.
+  stage.innerHTML = `<div class="layer-content">${frameHTML(layer)}</div>`;
+  if (!isBg) applyLayerVisuals(stage, layer);
+
+  // BG layer is rendered but NOT interactive — no drag, no resize
+  // handles. Selecting the BG happens via the sidebar list item.
+  if (isBg) return stage;
+
+  // Stage 18.10 — back to the simple custom drag.
+  // Mousedown on the layer-stage: select + start drag in one gesture.
+  // Position is mutated DIRECTLY on layer.x/y per RAF tick, so
+  // updateSelectedLayerStage and the side-panel inputs stay in sync
+  // with whatever the user sees on screen.
+  stage.addEventListener('mousedown', e => {
+    if (e.button !== 0) return;
+    if (e.target.classList.contains('handle')) return;
+    // Stage 19k — in crop mode, the layer body is non-draggable so
+    // the user can't accidentally reposition while sizing the crop.
+    // The crop handles have their own mousedown handler that
+    // stopPropagation()s, so they still work.
+    if (e.target.classList.contains('crop-handle')) return;
+    if (state.cropMode && state.cropTargetId === layer.id) return;
+    selectLayer(layer.id);
+    if (isLayerLocked(layer.id)) return;
+
+    const startX = e.clientX, startY = e.clientY;
+    const origX = layer.x, origY = layer.y;
+    let dx = 0, dy = 0, rafPending = false;
+    stage.classList.add('dragging');
+
+    const flush = () => {
+      layer.x = Math.round(origX + dx);
+      layer.y = Math.round(origY + dy);
+      stage.style.transform = composeTransform(layer);
+      rafPending = false;
+    };
+    const onMove = (ev) => {
+      dx = (ev.clientX - startX) / state.zoom;
+      dy = (ev.clientY - startY) / state.zoom;
+      if (!rafPending) { rafPending = true; requestAnimationFrame(flush); }
+    };
+    const onUp = () => {
+      stage.classList.remove('dragging');
+      document.removeEventListener('mousemove', onMove);
+      document.removeEventListener('mouseup', onUp);
+      syncInputs(layer);
+    };
+    document.addEventListener('mousemove', onMove);
+    document.addEventListener('mouseup', onUp);
+    e.preventDefault();
+  });
+
+  if (sel && !isLayerLocked(layer.id)) attachResizeHandles(stage, layer);
+  return stage;
+}
+
+// ─── Stage 19i — On-canvas crop mode ─────────────────────────────
+//
+// User feedback 2026-05-28: "controlling crop via sliders in the
+// side panel is not practical". This adds direct manipulation:
+// click the ✂ button → 4 amber crop handles appear at the visible
+// boundary of the layer (n/e/s/w edges). Drag any handle to move
+// that edge inward; the layer.crop[side] percentage updates live.
+//
+// State lives on `state.cropMode` (boolean) and `state.cropTargetId`
+// (which layer is being cropped). updateCanvasSelection paints the
+// handles when cropMode is on; clicking ✂ again or pressing Esc
+// exits via exitCropMode().
+function enterCropMode(layerId) {
+  const layer = state.layers.find(l => l.id === layerId);
+  if (!layer) return;
+  // Stage 19k — snapshot the pre-crop state so Cancel can rewind.
+  // The bake-on-exit model makes Done destructive (geometry +
+  // imageBox both change), so we need a way back.
+  state.cropSnapshot = {
+    x: layer.x, y: layer.y, width: layer.width, height: layer.height,
+    crop: { ...(layer.crop || { top:0, right:0, bottom:0, left:0 }) },
+    imageBox: layer.imageBox ? { ...layer.imageBox } : null,
+  };
+  // Stage 19k — reset crop to zero on entry so the crop handles
+  // start at the visible boundary of the current (possibly already
+  // baked) layer, NOT at some leftover percentage from a prior
+  // session.
+  layer.crop = { top: 0, right: 0, bottom: 0, left: 0 };
+  state.cropMode = true;
+  state.cropTargetId = layerId;
+  state.selectedId = layerId;
+  updateCanvasSelection();
+}
+function exitCropMode(opts = {}) {
+  // opts.commit (default true): bake the crop into geometry.
+  // opts.commit = false → restore the pre-crop snapshot (Cancel).
+  const commit = opts.commit !== false;
+  const layer = state.layers.find(l => l.id === state.cropTargetId);
+  if (layer) {
+    if (commit) {
+      bakeCrop(layer);
+    } else if (state.cropSnapshot) {
+      // Restore everything from the snapshot.
+      const s = state.cropSnapshot;
+      layer.x = s.x; layer.y = s.y;
+      layer.width = s.width; layer.height = s.height;
+      layer.crop = s.crop;
+      layer.imageBox = s.imageBox;
+    }
+  }
+  state.cropSnapshot = null;
+  state.cropMode = false;
+  state.cropTargetId = null;
+  // Full re-render so the new geometry + handles paint cleanly.
+  renderAll();
+}
+
+function attachCropHandles(stage, layer) {
+  // Dashed overlay outlining the kept (visible) region. Pure visual
+  // helper, no events. Placed first so handles render on top.
+  const c = layer.crop || { top: 0, right: 0, bottom: 0, left: 0 };
+  const overlay = document.createElement('div');
+  overlay.className = 'crop-overlay';
+  overlay.style.top    = c.top    + '%';
+  overlay.style.left   = c.left   + '%';
+  overlay.style.right  = c.right  + '%';
+  overlay.style.bottom = c.bottom + '%';
+  stage.appendChild(overlay);
+
+  ['n','e','s','w'].forEach(side => {
+    const h = document.createElement('div');
+    h.className = 'crop-handle h-' + side;
+    // Position the handle CENTER on the visible boundary of `side`.
+    // E.g. side='n' (top): top = crop.top%, left = 50%.
+    if (side === 'n') { h.style.top = c.top + '%';            h.style.left = '50%'; }
+    if (side === 's') { h.style.top = (100 - c.bottom) + '%'; h.style.left = '50%'; }
+    if (side === 'e') { h.style.left = (100 - c.right) + '%'; h.style.top = '50%'; }
+    if (side === 'w') { h.style.left = c.left + '%';          h.style.top = '50%'; }
+    stage.appendChild(h);
+
+    h.addEventListener('mousedown', e => {
+      e.preventDefault(); e.stopPropagation();
+      const startX = e.clientX, startY = e.clientY;
+      const start = { ...(layer.crop || { top:0, right:0, bottom:0, left:0 }) };
+      let rafPending = false;
+      const flush = () => {
+        // Re-paint the overlay + handle positions in place.
+        overlay.style.top    = layer.crop.top    + '%';
+        overlay.style.left   = layer.crop.left   + '%';
+        overlay.style.right  = layer.crop.right  + '%';
+        overlay.style.bottom = layer.crop.bottom + '%';
+        if (side === 'n') h.style.top    = layer.crop.top + '%';
+        if (side === 's') h.style.top    = (100 - layer.crop.bottom) + '%';
+        if (side === 'e') h.style.left   = (100 - layer.crop.right)  + '%';
+        if (side === 'w') h.style.left   = layer.crop.left + '%';
+        // Apply the crop to the inner .layer-content via the surgical path.
+        applyLayerVisuals(stage, layer);
+        rafPending = false;
+      };
+      const onMove = (ev) => {
+        const dxCanvas = (ev.clientX - startX) / state.zoom;
+        const dyCanvas = (ev.clientY - startY) / state.zoom;
+        if (!layer.crop) layer.crop = { top:0, right:0, bottom:0, left:0 };
+        const w = layer.width || 1, ht = layer.height || 1;
+        // For each side, convert mouse delta to percent of the layer
+        // dim and add (clamping to [0, 95]). Side gets bigger when
+        // the user pushes the handle inward.
+        if (side === 'n') {
+          layer.crop.top = Math.max(0, Math.min(95, start.top + (dyCanvas / ht) * 100));
+        } else if (side === 's') {
+          layer.crop.bottom = Math.max(0, Math.min(95, start.bottom - (dyCanvas / ht) * 100));
+        } else if (side === 'e') {
+          layer.crop.right = Math.max(0, Math.min(95, start.right - (dxCanvas / w) * 100));
+        } else if (side === 'w') {
+          layer.crop.left = Math.max(0, Math.min(95, start.left + (dxCanvas / w) * 100));
+        }
+        if (!rafPending) { rafPending = true; requestAnimationFrame(flush); }
+      };
+      const onUp = () => {
+        document.removeEventListener('mousemove', onMove);
+        document.removeEventListener('mouseup', onUp);
+        // Sync the side-panel crop sliders so user sees the new values.
+        ['top','right','bottom','left'].forEach(k => {
+          const s = document.getElementById('cropS_' + k);
+          const v = document.getElementById('cropV_' + k);
+          const val = Math.round(layer.crop[k]);
+          if (s) s.value = val;
+          if (v) v.textContent = val + '%';
+        });
+      };
+      document.addEventListener('mousemove', onMove);
+      document.addEventListener('mouseup', onUp);
+    });
+  });
+}
+
+function attachResizeHandles(stage, layer) {
+  // Stage 19j — when a layer is cropped, the user expects the
+  // selection outline AND the resize handles to follow the visible
+  // (post-crop) region, not the original layer bounds. Without
+  // this, dragging the SE handle on a cropped layer feels broken:
+  // the handle sits in the negative space where the crop hid the
+  // content, far from the visible corner.
+  const c = layer.crop || { top: 0, right: 0, bottom: 0, left: 0 };
+  const T = parseFloat(c.top) || 0;
+  const R = parseFloat(c.right) || 0;
+  const B = parseFloat(c.bottom) || 0;
+  const L = parseFloat(c.left) || 0;
+  const midX = ((L + (100 - R)) / 2);   // horizontal midpoint of visible area
+  const midY = ((T + (100 - B)) / 2);   // vertical midpoint of visible area
+
+  // Selection outline (was a CSS `outline` on .layer-stage.selected
+  // — now rendered as a child div so it tracks the cropped region).
+  const outline = document.createElement('div');
+  outline.className = 'layer-outline';
+  // 4-px outline-offset effect via calc() — keeps a small breathing
+  // gap between the dashed line and the actual content edges.
+  outline.style.top    = `calc(${T}% - 4px)`;
+  outline.style.left   = `calc(${L}% - 4px)`;
+  outline.style.right  = `calc(${R}% - 4px)`;
+  outline.style.bottom = `calc(${B}% - 4px)`;
+  stage.appendChild(outline);
+
+  const positions = {
+    nw: { top: T + '%',           left: L + '%' },
+    n:  { top: T + '%',           left: midX + '%' },
+    ne: { top: T + '%',           left: (100 - R) + '%' },
+    e:  { left: (100 - R) + '%',  top: midY + '%' },
+    se: { top: (100 - B) + '%',   left: (100 - R) + '%' },
+    s:  { top: (100 - B) + '%',   left: midX + '%' },
+    sw: { top: (100 - B) + '%',   left: L + '%' },
+    w:  { left: L + '%',          top: midY + '%' },
+  };
+
+  ['nw','n','ne','e','se','s','sw','w'].forEach(dir => {
+    const h = document.createElement('div');
+    h.className = 'handle h-' + dir;
+    const p = positions[dir];
+    if (p.top !== undefined)  h.style.top  = p.top;
+    if (p.left !== undefined) h.style.left = p.left;
+    stage.appendChild(h);
+    h.addEventListener('mousedown', e => {
+      e.preventDefault(); e.stopPropagation();
+      const startX = e.clientX, startY = e.clientY;
+      const o = { x: layer.x, y: layer.y, w: layer.width, h: layer.height };
+      let rafPending = false;
+      const flush = () => { rafPending = false; };
+      const onMove = (ev) => {
+        const dx = (ev.clientX - startX) / state.zoom;
+        const dy = (ev.clientY - startY) / state.zoom;
+        let nx = o.x, ny = o.y, nw = o.w, nh = o.h;
+        if (dir.includes('e')) nw = Math.max(40, o.w + dx);
+        if (dir.includes('w')) { nw = Math.max(40, o.w - dx); nx = o.x + (o.w - nw); }
+        if (dir.includes('s')) nh = Math.max(30, o.h + dy);
+        if (dir.includes('n')) { nh = Math.max(30, o.h - dy); ny = o.y + (o.h - nh); }
+        layer.x = Math.round(nx); layer.y = Math.round(ny);
+        layer.width = Math.round(nw); layer.height = Math.round(nh);
+        if (!rafPending) {
+          rafPending = true;
+          requestAnimationFrame(() => {
+            stage.style.width = layer.width + 'px';
+            stage.style.height = layer.height + 'px';
+            stage.style.transform = composeTransform(layer);
+            rafPending = false;
+          });
+        }
+      };
+      const onUp = () => {
+        document.removeEventListener('mousemove', onMove);
+        document.removeEventListener('mouseup', onUp);
+        syncInputs(layer);
+      };
+      document.addEventListener('mousemove', onMove);
+      document.addEventListener('mouseup', onUp);
+    });
+  });
+}
+
+//
+// Stage 18.5 — selection-only DOM update.
+//
+// THE root cause of "drag doesn't move until mouseup": selectLayer()
+// used to call renderCanvas(), which removes every .layer-stage from
+// the DOM and recreates them. The drag handler had captured a
+// reference to the stage at mousedown time — after renderCanvas wiped
+// that node, every `stage.style.transform = ...` was happening on an
+// orphan element that nobody sees. The committed position only
+// appeared at mouseup because the next renderCanvas pass painted the
+// fresh value.
+//
+// Fix: surgical update. Toggle .selected class on existing stages,
+// add/remove handle children on the newly-selected one. No DOM
+// rebuild, captured references stay live, drag is finally smooth.
+//
+// Stage 18.7 — surgical update for the selected layer's stage only.
+//
+// Side-panel inputs (X/Y/W/H spinners, rotate/scale sliders) fire an
+// `input` event for every keystroke / pixel of slider movement —
+// 30-50+/sec when the user drags a slider. The previous code called
+// renderCanvas() per event, rebuilding every .layer-stage in the DOM
+// and detaching every event handler (same bug Stage 18.5 fixed for
+// selection, just on a different surface). This helper writes only
+// the affected stage's box + transform — the rest of the canvas
+// stays untouched, drag closures keep their refs, no flicker.
+function updateSelectedLayerStage() {
+  const id = state.selectedId;
+  if (!id) return;
+  const layer = selectedLayerObj();
+  if (!layer) return;
+  const canvas = document.getElementById('canvas');
+  if (!canvas) return;
+  const stage = canvas.querySelector(`.layer-stage[data-id="${id}"]`);
+  if (!stage) return;
+  // BG is locked — its style is never driven from layer values.
+  if (id === 'BG') return;
+  stage.style.width = layer.width + 'px';
+  stage.style.height = layer.height + 'px';
+  stage.style.transform = composeTransform(layer);
+  applyLayerVisuals(stage, layer);
+}
+
+function updateCanvasSelection() {
+  const canvas = document.getElementById('canvas');
+  if (!canvas) return;
+  const id = state.selectedId;
+  canvas.querySelectorAll('.layer-stage').forEach(stage => {
+    const isSel = stage.dataset.id === id;
+    stage.classList.toggle('selected', isSel);
+    // Crop-mode visual hint (subtle brightness lift) so user knows
+    // which layer they're cropping.
+    stage.classList.toggle('crop-mode', state.cropMode && state.cropTargetId === stage.dataset.id);
+    // Remove existing handles + crop handles + overlay + outline
+    // unconditionally so the next branch rebuilds the right set
+    // cleanly. Stage 19m HOTFIX — `.layer-outline` was missing from
+    // this selector since Stage 19j introduced it. Result: the
+    // dashed selection rectangle stayed on screen forever after
+    // a deselect (Escape / click-away / selecting another layer).
+    Array.from(stage.querySelectorAll('.handle, .crop-handle, .crop-overlay, .layer-outline')).forEach(h => h.remove());
+    if (isSel && id !== 'BG' && !isLayerLocked(id)) {
+      const layer = state.layers.find(l => l.id === id);
+      if (!layer) return;
+      // Stage 19i — crop mode swaps the resize handles for amber
+      // crop handles bound to the visible boundary of the layer.
+      if (state.cropMode && state.cropTargetId === id) {
+        attachCropHandles(stage, layer);
+      } else {
+        attachResizeHandles(stage, layer);
+      }
+    }
+  });
+}
+
+function composeTransform(layer, extraTranslateX = 0, extraTranslateY = 0) {
+  // The canonical transform string for a layer-stage. Order matters
+  // (CSS applies right-to-left): scale → rotate → translate3d.
+  // translate3d at the front means the position offset uses the
+  // OUTER (canvas) coordinate system, NOT post-rotation, which is
+  // what the user expects when they drag.
+  const x = (layer.x || 0) + extraTranslateX;
+  const y = (layer.y || 0) + extraTranslateY;
+  return `translate3d(${x}px, ${y}px, 0) rotate(${layer.rotate || 0}deg) scale(${layer.scale || 1})`;
+}
+
+function syncInputs(layer) {
+  // Live-update the right-panel inputs during drag/resize.
+  ['lc_x','lc_y','lc_w','lc_h'].forEach(id => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    const key = id.slice(3);
+    const map = { x: 'x', y: 'y', w: 'width', h: 'height' };
+    el.value = layer[map[key]];
+  });
+}
+
+// Stage 18.2 — recognise both image and video URLs. Includes both
+// proper file extensions and the "video/..." MIME prefix found in
+// data: URLs from FileReader (FF/Chrome differ here so we cover both).
+function isVideoSrc(src) {
+  if (!src) return false;
+  const lower = src.toLowerCase();
+  if (lower.startsWith('data:video/')) return true;
+  // Strip query string before extension check (e.g. file.mp4?cache=x)
+  const path = lower.split('?')[0];
+  return /\.(mp4|webm|mov|m4v)$/.test(path);
+}
+
+function mediaTag(src) {
+  // Returns the appropriate inline media element for img or video.
+  // Videos autoplay muted+loop so the canvas preview animates;
+  // crossorigin is required for html2canvas to capture without
+  // tainting on export.
+  if (!src) return `<div class="ph">drop / pick a screenshot or video</div>`;
+  if (isVideoSrc(src)) {
+    return `<video src="${src}" autoplay muted loop playsinline
+                   crossorigin="anonymous" referrerpolicy="no-referrer"></video>`;
+  }
+  return `<img src="${src}" crossorigin="anonymous" referrerpolicy="no-referrer">`;
+}
+
+function frameHTML(layer) {
+  const img = mediaTag(layer.image);
+  switch (layer.frame) {
+    case 'bg':
+      return `<div class="fr-bg">${img}</div>`;
+    case 'browser':
+      return `<div class="fr-browser" style="width:100%;height:100%">
+        <div class="bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span>
+          <span class="url">https://yoursite.com</span></div>
+        <div class="body" style="height:calc(100% - 36px)">${img}</div>
+      </div>`;
+    case 'phone':
+      return `<div class="fr-phone" style="width:100%;height:100%">
+        <div class="notch"></div>
+        <div class="screen">${img}</div>
+      </div>`;
+    case 'laptop':
+      return `<div class="fr-laptop">
+        <div class="screen" style="height:calc(100% - 16px)">
+          <div class="content" style="width:100%;height:100%">${img}</div>
+        </div>
+        <div class="base"></div>
+      </div>`;
+    case 'tablet':
+      return `<div class="fr-tablet" style="width:100%;height:100%">
+        <div class="screen">${img}</div>
+      </div>`;
+    case 'none':
+    default:
+      return `<div class="fr-none">${img}</div>`;
+  }
+}
+
+function renderLayerList() {
+  const list = document.getElementById('layerList');
+  list.innerHTML = '';
+
+  // BG entry (if any)
+  if (state.bgLayer) {
+    const bgItem = document.createElement('div');
+    bgItem.className = 'layer-item bg-layer' + (state.selectedId === 'BG' ? ' active' : '');
+    bgItem.innerHTML = `
+      <div class="layer-thumb" style="background-image:url('${state.bgLayer.image}')"></div>
+      <div class="layer-meta">
+        <div class="layer-name">background</div>
+        <div class="layer-frame">x:${state.bgLayer.x} y:${state.bgLayer.y} · z0</div>
+      </div>
+      <div class="layer-actions">
+        <button class="layer-btn" data-act="bg-clear" title="Switch to gradient">✕</button>
+      </div>
+    `;
+    bgItem.onclick = (e) => {
+      if (e.target.dataset.act === 'bg-clear') {
+        state.bgLayer = null;
+        if (state.selectedId === 'BG') state.selectedId = null;
+        renderAll();
+        return;
+      }
+      selectLayer('BG');
+    };
+    list.appendChild(bgItem);
+  }
+
+  if (!state.layers.length && !state.bgLayer) {
+    list.innerHTML = '<div class="empty-layers">no layers yet</div>';
+    return;
+  }
+
+  // Top z-index first
+  [...state.layers].sort((a, b) => b.z - a.z).forEach(layer => {
+    const item = document.createElement('div');
+    item.className = 'layer-item' + (state.selectedId === layer.id ? ' active' : '');
+    const thumbStyle = layer.image ? `style="background-image:url('${layer.image}')"` : '';
+    item.innerHTML = `
+      <div class="layer-thumb" ${thumbStyle}>${layer.image ? '' : '◰'}</div>
+      <div class="layer-meta">
+        <div class="layer-name">${layer.frame} · L${layer.id.slice(1)} ${layer.locked ? '🔒' : ''}</div>
+        <div class="layer-frame">x:${layer.x} y:${layer.y} · z${layer.z}</div>
+      </div>
+      <div class="layer-actions">
+        <button class="layer-btn" data-act="up" title="Bring forward">▲</button>
+        <button class="layer-btn" data-act="down" title="Send back">▼</button>
+        <button class="layer-btn danger" data-act="del" title="Delete">✕</button>
+      </div>
+    `;
+    item.onclick = (e) => {
+      const act = e.target.dataset.act;
+      if (act === 'up') moveLayerZ(layer.id, +1);
+      else if (act === 'down') moveLayerZ(layer.id, -1);
+      else if (act === 'del') deleteLayer(layer.id);
+      else selectLayer(layer.id);
+      e.stopPropagation();
+    };
+    list.appendChild(item);
+  });
+}
+
+function renderLayerControls() {
+  const root = document.getElementById('layerControls');
+  const layer = selectedLayerObj();
+  const isBg = state.selectedId === 'BG';
+  if (!layer) {
+    root.innerHTML = '<div class="no-selection">no layer selected · click a layer or its row</div>';
+    return;
+  }
+
+  // Stage 19k — in crop mode the side panel collapses to a focused
+  // crop UI: banner + 4 side sliders + Reset + Done/Cancel actions.
+  // Hiding everything else honours the user request: "when the
+  // user decides to crop, all other controls disappear".
+  const inCrop = state.cropMode && state.cropTargetId === layer.id;
+  if (inCrop) {
+    const c = layer.crop || { top: 0, right: 0, bottom: 0, left: 0 };
+    root.innerHTML = `
+      <div class="crop-mode-banner">
+        <b>✂ Crop mode</b><br>
+        Drag the 4 amber handles on the canvas, or tweak the sliders
+        below. Hit <b>Done</b> to bake the crop into the layer — the
+        layer will then behave like a freshly added one at the new
+        size. <b>Cancel</b> restores the layer.
+      </div>
+      <div class="crop-grid">
+        ${[
+          ['top',    'Top',    c.top    || 0],
+          ['right',  'Right',  c.right  || 0],
+          ['bottom', 'Bottom', c.bottom || 0],
+          ['left',   'Left',   c.left   || 0],
+        ].map(([k, lbl, v]) => `
+          <div class="crop-cell">
+            <div class="crop-cell-label"><span>${lbl}</span><span class="v" id="cropV_${k}">${v}%</span></div>
+            <input type="range" id="cropS_${k}" min="0" max="95" step="1" value="${v}">
+          </div>
+        `).join('')}
+      </div>
+      <div class="crop-mode-actions">
+        <button class="btn-primary" id="cropDoneBtn">✓ Done</button>
+        <button class="btn-secondary" id="cropCancelBtn">✕ Cancel</button>
+      </div>
+    `;
+    // Wire the 4 crop sliders.
+    ['top','right','bottom','left'].forEach(side => {
+      const s = root.querySelector('#cropS_' + side);
+      const v = root.querySelector('#cropV_' + side);
+      if (!s) return;
+      s.addEventListener('input', () => {
+        layer.crop[side] = parseInt(s.value, 10) || 0;
+        if (v) v.textContent = layer.crop[side] + '%';
+        updateSelectedLayerStage();
+        updateCanvasSelection();   // re-paint crop handles at new boundary
+      });
+    });
+    // Done bakes, Cancel reverts.
+    root.querySelector('#cropDoneBtn').addEventListener('click', () => {
+      exitCropMode({ commit: true });
+    });
+    root.querySelector('#cropCancelBtn').addEventListener('click', () => {
+      exitCropMode({ commit: false });
+    });
+    return;
+  }
+
+  const lockToggle = isBg ? '' : `
+    <button class="btn-secondary ${layer.locked ? 'active' : ''}" data-q="lock" title="Lock layer">🔒</button>`;
+  const cropToggle = isBg ? '' : `
+    <button class="btn-secondary ${state.cropMode && state.cropTargetId === layer.id ? 'active' : ''}"
+            data-q="crop-mode" title="Crop on canvas (Esc to exit)">✂</button>`;
+
+  root.innerHTML = `
+    <div class="quick-actions">
+      ${isBg ? '' : '<button class="btn-secondary" data-q="dup" title="Duplicate (Ctrl+D)">⎘</button>'}
+      <button class="btn-secondary" data-q="center" title="Center on canvas">⊕</button>
+      ${isBg ? '' : '<button class="btn-secondary" data-q="front" title="Bring to front">⤴</button>'}
+      ${isBg ? '' : '<button class="btn-secondary" data-q="back" title="Send to back">⤵</button>'}
+      ${cropToggle}
+      ${lockToggle}
+      ${isBg ? '' : '<button class="btn-secondary" data-q="del" title="Delete (Del)" style="grid-column: span 6; color: var(--danger)">✕ Delete</button>'}
+    </div>
+
+    ${isBg ? '' : `
+    <div class="section-label" style="margin-top:8px"><span>FRAME</span></div>
+    <div class="option-grid" id="frameGrid">
+      <button class="option-card ${layer.frame === 'browser' ? 'active' : ''}" data-frame="browser"><span class="option-card-icon">▢</span>Browser</button>
+      <button class="option-card ${layer.frame === 'phone' ? 'active' : ''}" data-frame="phone"><span class="option-card-icon">▯</span>Phone</button>
+      <button class="option-card ${layer.frame === 'laptop' ? 'active' : ''}" data-frame="laptop"><span class="option-card-icon">◰</span>Laptop</button>
+      <button class="option-card ${layer.frame === 'tablet' ? 'active' : ''}" data-frame="tablet"><span class="option-card-icon">▭</span>Tablet</button>
+      <button class="option-card ${layer.frame === 'none' ? 'active' : ''}" data-frame="none" style="grid-column:span 2"><span class="option-card-icon">○</span>No frame</button>
+    </div>`}
+
+    <div class="section-label" style="margin-top:12px"><span>IMAGE</span></div>
+    <div class="image-picker" id="layerImagePicker">${state.availableImages.length === 0 ? '<div class="pick-loading">no images</div>' : ''}</div>
+    <label class="upload-mini">
+      ↑ Upload screenshot or video
+      <input type="file" accept="image/*,video/*" id="layerUpload" style="display:none">
+    </label>
+    <input type="text" class="url-input" id="layerUrlInput" placeholder="https://…">
+
+    ${isBg ? '' : `
+    <div class="section-label" style="margin-top:12px"><span>POSITION & SIZE</span></div>
+    <div class="field-row">
+      <label>X</label><input class="num-input" type="number" id="lc_x" value="${layer.x}">
+      <label>Y</label><input class="num-input" type="number" id="lc_y" value="${layer.y}">
+    </div>
+    <div class="field-row">
+      <label>W</label><input class="num-input" type="number" id="lc_w" value="${layer.width}">
+      <label>H</label><input class="num-input" type="number" id="lc_h" value="${layer.height}">
+    </div>
+
+    <div class="slider-row" style="margin-top:10px">
+      <div class="slider-label">
+        <span>Rotate</span>
+        {# Stage 19i — click the value label to reset rotation to 0.
+           Snap-to-zero is also active in the slider input handler
+           (within ±2° → 0). Tooltip explains both. #}
+        <span class="slider-value" id="lc_rv_wrap"
+              title="Click to reset to 0°"
+              style="cursor:pointer;user-select:none">
+          <span id="lc_rv">${layer.rotate || 0}</span>°
+        </span>
+      </div>
+      <input type="range" id="lc_rotate" min="-180" max="180" step="1" value="${layer.rotate || 0}">
+    </div>
+    <div class="slider-row">
+      <div class="slider-label">
+        <span>Scale</span>
+        <span class="slider-value" id="lc_sv_wrap"
+              title="Click to reset to 100%"
+              style="cursor:pointer;user-select:none">
+          <span id="lc_sv">${((layer.scale || 1)*100).toFixed(0)}</span>%
+        </span>
+      </div>
+      <input type="range" id="lc_scale" min="10" max="300" value="${((layer.scale || 1)*100).toFixed(0)}">
+    </div>
+
+    <!-- Stage 19a — STYLE presets (per-layer visual skin) -->
+    <div class="section-label" style="margin-top:12px"><span>STYLE</span></div>
+    <div class="style-grid">
+      ${[
+        ['default',      'Default',      'linear-gradient(135deg,#e8e8ec,#cfcfd6)'],
+        ['glass_light',  'Glass Light',  'linear-gradient(135deg,rgba(255,255,255,0.6),rgba(255,255,255,0.25)),linear-gradient(135deg,#d8d8e0,#b8b8c2)'],
+        ['glass_dark',   'Glass Dark',   'linear-gradient(135deg,rgba(40,42,50,0.7),rgba(20,22,28,0.45))'],
+        ['liquid_glass', 'Liquid',       'linear-gradient(135deg,rgba(255,180,90,0.9),rgba(255,90,140,0.7),rgba(100,140,255,0.85))'],
+        ['inset_light',  'Inset Light',  'linear-gradient(135deg,#f3f3f5,#e0e0e6)'],
+        ['inset_dark',   'Inset Dark',   'linear-gradient(135deg,#3a3c44,#1e2026)'],
+        ['outline',      'Outline',      'transparent'],
+        ['border',       'Border',       'linear-gradient(135deg,#fff,#f0f0f4)'],
+      ].map(([k, lbl, swatch]) => `
+        <button class="style-card ${(layer.style || 'default') === k ? 'active' : ''}"
+                data-style="${k}" title="${lbl}">
+          <span class="style-swatch" style="background:${swatch};
+                       ${k === 'outline' ? 'border:2px solid rgba(255,255,255,0.5);' : ''}
+                       ${k === 'border' ? 'box-shadow: inset 0 0 0 4px rgba(255,255,255,0.85);' : ''}"></span>
+          <span class="style-label">${lbl}</span>
+        </button>
+      `).join('')}
+    </div>
+
+    <!-- Stage 19a + 19i — BORDER: corner presets, master radius,
+         per-corner radii, and optional stroke (width + colour). -->
+    <div class="section-label" style="margin-top:14px"><span>BORDER</span></div>
+    <div class="border-row">
+      ${[['sharp','▢ Sharp'], ['curved','▣ Curved'], ['round','● Round']].map(([k, lbl]) => `
+        <button class="border-card" data-border="${k}">${lbl}</button>
+      `).join('')}
+    </div>
+    <div class="slider-row" style="margin-top:6px">
+      <div class="slider-label">
+        <span>Radius (all)</span>
+        <span class="slider-value" id="lc_radv_wrap" title="Click to reset to 0"
+              style="cursor:pointer;user-select:none">
+          <span id="lc_radv">${layer.radius || 0}</span>px
+        </span>
+      </div>
+      <input type="range" id="lc_radius" min="0" max="400" value="${layer.radius || 0}">
+    </div>
+    {# Per-corner radii — 4 small inputs in a 2x2 grid. Editing any
+       one promotes layer.radiusCorners from null to the {tl,tr,br,bl}
+       object so the master slider stops driving that corner. #}
+    <div class="crop-grid" style="margin-top:6px">
+      ${[
+        ['tl','TL',(layer.radiusCorners && layer.radiusCorners.tl) || 0],
+        ['tr','TR',(layer.radiusCorners && layer.radiusCorners.tr) || 0],
+        ['bl','BL',(layer.radiusCorners && layer.radiusCorners.bl) || 0],
+        ['br','BR',(layer.radiusCorners && layer.radiusCorners.br) || 0],
+      ].map(([k, lbl, v]) => `
+        <div class="crop-cell">
+          <div class="crop-cell-label"><span>${lbl}</span><span class="v" id="cornerV_${k}">${v}px</span></div>
+          <input type="range" id="cornerS_${k}" min="0" max="400" step="1" value="${v}">
+        </div>
+      `).join('')}
+    </div>
+    {# Border stroke — width + colour. Renders as inset box-shadow
+       so it stacks above the clipped content without expanding the
+       layer's bounding box. #}
+    <div class="slider-row" style="margin-top:8px">
+      <div class="slider-label">
+        <span>Stroke</span>
+        <span class="slider-value"><span id="lc_strokev">${layer.borderWidth || 0}</span>px</span>
+      </div>
+      <input type="range" id="lc_stroke" min="0" max="40" value="${layer.borderWidth || 0}">
+    </div>
+    <div class="field-row" style="margin-top:6px">
+      <label>Colour</label>
+      <input type="color" id="lc_strokecolor"
+             value="${layer.borderColor || '#000000'}"
+             style="grid-column: span 3; height: 28px; padding: 2px; cursor: pointer">
+    </div>
+    <div class="field-row" style="margin-top:6px">
+      <label>Shadow</label>
+      <select id="lc_shadow" class="num-input" style="grid-column: span 3">
+        ${['none','sm','md','lg','xl'].map(k =>
+          `<option value="${k}" ${(layer.shadow || 'none') === k ? 'selected' : ''}>${k}</option>`
+        ).join('')}
+      </select>
+    </div>
+
+    {# Stage 19k — the CROP section moved out of the normal layer
+       panel. Click ✂ in the quick-actions row above to enter crop
+       mode; the side panel becomes a focused crop-only UI with
+       Done / Cancel actions that bake (or revert) on exit. #}
+    `}
+  `;
+
+  // Quick actions
+  root.querySelectorAll('[data-q]').forEach(btn => {
+    btn.onclick = () => {
+      const id = state.selectedId;
+      switch (btn.dataset.q) {
+        case 'dup': duplicateLayer(id); break;
+        case 'center': centerLayer(id); break;
+        case 'front': bringToFront(id); break;
+        case 'back': sendToBack(id); break;
+        case 'lock':
+          if (id !== 'BG') {
+            const l = state.layers.find(x => x.id === id);
+            if (l) { l.locked = !l.locked; renderAll(); }
+          }
+          break;
+        case 'del': deleteLayer(id); break;
+        case 'crop-mode':
+          // Stage 19i — toggle on-canvas crop mode for this layer.
+          if (id === 'BG') break;
+          if (state.cropMode && state.cropTargetId === id) {
+            exitCropMode();
+          } else {
+            enterCropMode(id);
+          }
+          renderLayerControls();
+          break;
+      }
+    };
+  });
+
+  // Frame buttons
+  root.querySelectorAll('[data-frame]').forEach(btn => {
+    btn.onclick = () => { layer.frame = btn.dataset.frame; renderAll(); };
+  });
+
+  // Image picker — now handles videos via _buildPickerThumb.
+  // Stage 19j — _resizeLayerToMedia probes the natural dims after
+  // setting layer.image so the layer reshapes to the source aspect.
+  const picker = root.querySelector('#layerImagePicker');
+  if (picker && state.availableImages.length) {
+    state.availableImages.forEach(media => {
+      const isActive = layer.image === media.url;
+      picker.appendChild(_buildPickerThumb(media, () => {
+        layer.image = media.url;
+        renderAll();
+        _resizeLayerToMedia(layer, media.url);
+      }, isActive));
+    });
+  }
+  // Upload accepts both images and videos (input.accept covers it).
+  root.querySelector('#layerUpload').addEventListener('change', e => {
+    const f = e.target.files[0]; if (!f) return;
+    const reader = new FileReader();
+    reader.onload = ev => {
+      layer.image = ev.target.result;
+      renderAll();
+      _resizeLayerToMedia(layer, ev.target.result);
+    };
+    reader.readAsDataURL(f);
+  });
+  root.querySelector('#layerUrlInput').addEventListener('change', e => {
+    if (e.target.value) {
+      const url = e.target.value.trim();
+      layer.image = url;
+      renderAll();
+      _resizeLayerToMedia(layer, url);
+    }
+  });
+
+  // Position / size inputs + rotate / scale sliders.
+  // Stage 18.7: surgical stage update only. The full renderCanvas()
+  // used to fire on every input event, which was 30-50+ rebuilds/sec
+  // during a slider drag — main thread saturated, drag closures
+  // detached, visible flicker. updateSelectedLayerStage() touches
+  // the one .layer-stage we care about and nothing else.
+  ['x','y','w','h'].forEach(k => {
+    const el = root.querySelector('#lc_' + k);
+    if (!el) return;
+    el.addEventListener('input', () => {
+      const v = parseInt(el.value, 10) || 0;
+      if (k === 'w') layer.width = v;
+      else if (k === 'h') layer.height = v;
+      else layer[k] = v;
+      updateSelectedLayerStage();
+    });
+  });
+
+  const rot = root.querySelector('#lc_rotate');
+  if (rot) rot.addEventListener('input', () => {
+    let v = parseInt(rot.value, 10);
+    // Stage 19i — snap to 0 within ±2°. User couldn't get back
+    // to exactly 0 by dragging without this.
+    if (Math.abs(v) <= 2) { v = 0; rot.value = 0; }
+    layer.rotate = v;
+    root.querySelector('#lc_rv').textContent = v;
+    updateSelectedLayerStage();
+  });
+  // Stage 19i — click the rotate value label to reset to 0°.
+  const rvWrap = root.querySelector('#lc_rv_wrap');
+  if (rvWrap) rvWrap.addEventListener('click', () => {
+    layer.rotate = 0;
+    if (rot) rot.value = 0;
+    const rv = root.querySelector('#lc_rv');
+    if (rv) rv.textContent = 0;
+    updateSelectedLayerStage();
+  });
+
+  const scl = root.querySelector('#lc_scale');
+  if (scl) scl.addEventListener('input', () => {
+    let v = parseInt(scl.value, 10);
+    // Snap to 100% within ±3 — same UX as the rotate snap.
+    if (Math.abs(v - 100) <= 3) { v = 100; scl.value = 100; }
+    layer.scale = v / 100;
+    root.querySelector('#lc_sv').textContent = v;
+    updateSelectedLayerStage();
+  });
+  // Stage 19i — click the scale value label to reset to 100%.
+  const svWrap = root.querySelector('#lc_sv_wrap');
+  if (svWrap) svWrap.addEventListener('click', () => {
+    layer.scale = 1;
+    if (scl) scl.value = 100;
+    const sv = root.querySelector('#lc_sv');
+    if (sv) sv.textContent = 100;
+    updateSelectedLayerStage();
+  });
+
+  // Stage 18.8 + 19i — radius (master) + per-corner radii + shadow.
+  const rad = root.querySelector('#lc_radius');
+  if (rad) rad.addEventListener('input', () => {
+    layer.radius = parseInt(rad.value, 10) || 0;
+    // Setting the master clears per-corner override so the master
+    // can drive all four again.
+    layer.radiusCorners = null;
+    ['tl','tr','bl','br'].forEach(k => {
+      const s = root.querySelector('#cornerS_' + k);
+      const v = root.querySelector('#cornerV_' + k);
+      if (s) s.value = layer.radius;
+      if (v) v.textContent = layer.radius + 'px';
+    });
+    root.querySelector('#lc_radv').textContent = rad.value;
+    updateSelectedLayerStage();
+  });
+  // Stage 19i — click "Radius (all)" label to reset master to 0.
+  const radvWrap = root.querySelector('#lc_radv_wrap');
+  if (radvWrap) radvWrap.addEventListener('click', () => {
+    layer.radius = 0;
+    layer.radiusCorners = null;
+    if (rad) rad.value = 0;
+    root.querySelector('#lc_radv').textContent = 0;
+    ['tl','tr','bl','br'].forEach(k => {
+      const s = root.querySelector('#cornerS_' + k);
+      const v = root.querySelector('#cornerV_' + k);
+      if (s) s.value = 0;
+      if (v) v.textContent = '0px';
+    });
+    updateSelectedLayerStage();
+  });
+  // Stage 19i — per-corner radius sliders. First edit promotes
+  // radiusCorners from null to {tl,tr,br,bl}, after which the
+  // master slider stops driving until reset.
+  ['tl','tr','bl','br'].forEach(k => {
+    const s = root.querySelector('#cornerS_' + k);
+    const v = root.querySelector('#cornerV_' + k);
+    if (!s) return;
+    s.addEventListener('input', () => {
+      if (!layer.radiusCorners) {
+        layer.radiusCorners = {
+          tl: layer.radius || 0, tr: layer.radius || 0,
+          bl: layer.radius || 0, br: layer.radius || 0,
+        };
+      }
+      layer.radiusCorners[k] = parseInt(s.value, 10) || 0;
+      if (v) v.textContent = layer.radiusCorners[k] + 'px';
+      updateSelectedLayerStage();
+    });
+  });
+
+  // Stage 19i — Border stroke (width + colour).
+  const stroke = root.querySelector('#lc_stroke');
+  if (stroke) stroke.addEventListener('input', () => {
+    layer.borderWidth = parseInt(stroke.value, 10) || 0;
+    root.querySelector('#lc_strokev').textContent = layer.borderWidth;
+    updateSelectedLayerStage();
+  });
+  const strokeColor = root.querySelector('#lc_strokecolor');
+  if (strokeColor) strokeColor.addEventListener('input', () => {
+    layer.borderColor = strokeColor.value;
+    updateSelectedLayerStage();
+  });
+
+  const shd = root.querySelector('#lc_shadow');
+  if (shd) shd.addEventListener('change', () => {
+    layer.shadow = shd.value;
+    updateSelectedLayerStage();
+  });
+
+  // Stage 19a — STYLE swatches.
+  root.querySelectorAll('[data-style]').forEach(card => {
+    card.addEventListener('click', () => {
+      layer.style = card.dataset.style;
+      // toggle .active marker without rebuilding the whole panel
+      root.querySelectorAll('[data-style]').forEach(b => b.classList.remove('active'));
+      card.classList.add('active');
+      updateSelectedLayerStage();
+    });
+  });
+
+  // Stage 19a — BORDER preset buttons set layer.radius + sync slider.
+  root.querySelectorAll('[data-border]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const r = BORDER_PRESETS[btn.dataset.border];
+      if (r === undefined) return;
+      layer.radius = r;
+      const slider = root.querySelector('#lc_radius');
+      if (slider) slider.value = r;
+      const lbl = root.querySelector('#lc_radv');
+      if (lbl) lbl.textContent = r;
+      updateSelectedLayerStage();
+    });
+  });
+
+  // Stage 19k — crop slider handlers moved into the in-crop branch
+  // at the top of this function. Outside crop mode, layer.crop is
+  // always {0,0,0,0} (bakeCrop resets it on every exit), so there
+  // are no crop controls to wire here.
+}
+
+function renderAll() {
+  renderCanvas();
+  renderLayerList();
+  renderGradientGrid();
+  renderBgImagePicker();
+  renderLayerControls();
+}
+
+//
+// ─── Canvas preset wiring ───────────────────────────────────────────
+//
+const presetSelect = document.getElementById('presetSelect');
+const canvasW = document.getElementById('canvasW');
+const canvasH = document.getElementById('canvasH');
+
+presetSelect.addEventListener('change', () => {
+  const v = presetSelect.value;
+  if (v === 'custom') return;
+  const [w, h] = v.split('x').map(Number);
+  state.canvas.width = w; state.canvas.height = h;
+  canvasW.value = w; canvasH.value = h;
+  state.fitToWindow = true;
+  renderCanvas();
+});
+[canvasW, canvasH].forEach(inp => {
+  inp.addEventListener('input', () => {
+    state.canvas.width = parseInt(canvasW.value, 10) || 800;
+    state.canvas.height = parseInt(canvasH.value, 10) || 600;
+    presetSelect.value = 'custom';
+    renderCanvas();
+  });
+});
+
+document.getElementById('addLayerBtn').onclick = addLayer;
+window.addEventListener('resize', () => { if (state.fitToWindow) renderCanvas(); });
+
+//
+// ─── Stage 19c/d/e — Canvas FX panel handlers ──────────────────────
+//
+// All four canvas-level controls (Noise, Blur, Scene, VFX) live in
+// the left sidebar — i.e. they're global, not per-layer. Wired ONCE
+// on boot (no per-render rebinding) because the sidebar HTML is
+// static, unlike the per-layer side panel.
+//
+function _wireCanvasFxControls() {
+  // ─ Bg Effects — Noise slider
+  const noise = document.getElementById('bgNoiseSlider');
+  const noiseV = document.getElementById('bgNoiseVal');
+  if (noise) noise.addEventListener('input', () => {
+    state.bgNoise = parseInt(noise.value, 10) || 0;
+    if (noiseV) noiseV.textContent = state.bgNoise;
+    renderCanvas();
+  });
+
+  // ─ Bg Effects — Blur slider
+  const blur = document.getElementById('bgBlurSlider');
+  const blurV = document.getElementById('bgBlurVal');
+  if (blur) blur.addEventListener('input', () => {
+    state.bgBlur = parseInt(blur.value, 10) || 0;
+    if (blurV) blurV.textContent = state.bgBlur;
+    renderCanvas();
+  });
+
+  // ─ Scene — preset buttons
+  document.querySelectorAll('#sceneRow [data-scene]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      state.shadowScene = btn.dataset.scene;
+      document.querySelectorAll('#sceneRow [data-scene]').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      renderCanvas();
+    });
+  });
+  // ─ Scene — underlay/overlay toggle
+  document.querySelectorAll('#scenePosRow [data-scene-pos]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      state.shadowScenePosition = btn.dataset.scenePos;
+      document.querySelectorAll('#scenePosRow [data-scene-pos]').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      renderCanvas();
+    });
+  });
+  // ─ Scene — strength slider
+  const strength = document.getElementById('sceneStrengthSlider');
+  const strengthV = document.getElementById('sceneStrengthVal');
+  if (strength) strength.addEventListener('input', () => {
+    state.shadowSceneStrength = parseInt(strength.value, 10) || 0;
+    if (strengthV) strengthV.textContent = state.shadowSceneStrength;
+    renderCanvas();
+  });
+
+  // ─ VFX — preset buttons
+  document.querySelectorAll('#vfxRow [data-vfx], .fx-row [data-vfx]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      state.vfx = btn.dataset.vfx;
+      document.querySelectorAll('[data-vfx]').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      renderCanvas();
+    });
+  });
+}
+_wireCanvasFxControls();
+
+//
+// ─── Stage 19f — Drafts & Folders (server-persisted) ───────────────
+//
+// The canvas state up to Stage 19e lives only in this tab. Refresh
+// the page and you lose everything. This module talks to the new
+// /mockup-studio/api/{folders,drafts} endpoints to persist canvas
+// snapshots so the user can:
+//   - save the current composition with a name + folder
+//   - browse a tree of saved drafts in the left sidebar
+//   - one-click reload any draft into the editor
+//   - rename / re-folder / delete drafts
+//   - create / rename / delete folders
+//
+// The full editor `state` object plus a small thumbnail data URL are
+// sent verbatim on save. On load we apply the blob to `state`, reset
+// nextId based on the highest layer id, and redraw everything.
+//
+const draftStore = {
+  folders: [],
+  drafts: [],
+  currentDraftId: null,
+  currentName: '',
+  currentFolderId: null,
+};
+
+// ─ Capture / restore — the serializable surface of `state`.
+// We intentionally OMIT availableImages (rebuilt from /api/images on
+// every page load — not part of the composition) and selectedId (a
+// UI ephemeral, not worth round-tripping).
+function _serializeCanvasState() {
+  return {
+    schema_version: 1,
+    canvas: state.canvas,
+    bgGradient: state.bgGradient,
+    bgLayer: state.bgLayer,
+    layers: state.layers,
+    bgNoise: state.bgNoise,
+    bgBlur: state.bgBlur,
+    shadowScene: state.shadowScene,
+    shadowScenePosition: state.shadowScenePosition,
+    shadowSceneStrength: state.shadowSceneStrength,
+    vfx: state.vfx,
+    zoom: state.zoom,
+    fitToWindow: state.fitToWindow,
+  };
+}
+
+function _applyCanvasState(blob) {
+  if (!blob || typeof blob !== 'object') return;
+  if (blob.canvas) state.canvas = blob.canvas;
+  state.bgGradient           = blob.bgGradient ?? state.bgGradient;
+  state.bgLayer              = blob.bgLayer ?? null;
+  state.layers               = Array.isArray(blob.layers) ? blob.layers : [];
+  state.bgNoise              = blob.bgNoise ?? 0;
+  state.bgBlur               = blob.bgBlur ?? 0;
+  state.shadowScene          = blob.shadowScene ?? 'none';
+  state.shadowScenePosition  = blob.shadowScenePosition ?? 'underlay';
+  state.shadowSceneStrength  = blob.shadowSceneStrength ?? 50;
+  state.vfx                  = blob.vfx ?? 'none';
+  state.zoom                 = blob.zoom ?? state.zoom;
+  state.fitToWindow          = blob.fitToWindow ?? false;
+  state.selectedId = null;
+  // Refresh the L-id counter so new layers don't collide with loaded ones
+  let maxN = 0;
+  for (const l of state.layers) {
+    const n = parseInt((l.id || '').slice(1), 10);
+    if (!isNaN(n) && n > maxN) maxN = n;
+  }
+  nextId = maxN + 1;
+  // Mirror the canvas inputs in the left sidebar.
+  const cw = document.getElementById('canvasW');
+  const ch = document.getElementById('canvasH');
+  if (cw) cw.value = state.canvas.width;
+  if (ch) ch.value = state.canvas.height;
+  // Sync the sidebar fx controls to match the loaded state.
+  _syncCanvasFxInputs();
+  renderAll();
+  // Stage 19h — re-probe bg natural dims for the Match button.
+  if (typeof _updateMatchBgResButton === 'function') _updateMatchBgResButton();
+}
+
+function _syncCanvasFxInputs() {
+  const setIf = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
+  const setTx = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+  setIf('bgNoiseSlider',       state.bgNoise);    setTx('bgNoiseVal',       state.bgNoise);
+  setIf('bgBlurSlider',        state.bgBlur);     setTx('bgBlurVal',        state.bgBlur);
+  setIf('sceneStrengthSlider', state.shadowSceneStrength);
+  setTx('sceneStrengthVal',    state.shadowSceneStrength);
+  document.querySelectorAll('#sceneRow [data-scene]').forEach(b => {
+    b.classList.toggle('active', b.dataset.scene === state.shadowScene);
+  });
+  document.querySelectorAll('#scenePosRow [data-scene-pos]').forEach(b => {
+    b.classList.toggle('active', b.dataset.scenePos === state.shadowScenePosition);
+  });
+  document.querySelectorAll('[data-vfx]').forEach(b => {
+    b.classList.toggle('active', b.dataset.vfx === state.vfx);
+  });
+}
+
+// ─ Thumbnail — downscaled snapshot of the canvas. Keeps the saved
+// row small (~30KB) while still being recognisable in the tree.
+async function _captureThumbnail() {
+  try {
+    const canvas = document.getElementById('canvas');
+    if (!canvas) return null;
+    // Render at 1:1, then squash down to 240px wide on an off-screen
+    // canvas via drawImage with smoothing.
+    return await new Promise((resolve) => {
+      withFullSizeCanvas(async (live) => {
+        const snap = await snapshotCanvasElement(live);
+        const targetW = 240;
+        const targetH = Math.round(snap.height * (targetW / snap.width));
+        const off = document.createElement('canvas');
+        off.width = targetW; off.height = targetH;
+        const ctx = off.getContext('2d');
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(snap, 0, 0, targetW, targetH);
+        resolve(off.toDataURL('image/png'));
+      }).catch(() => resolve(null));
+    });
+  } catch (e) {
+    console.warn('thumb capture failed', e);
+    return null;
+  }
+}
+
+// ─ API helpers
+async function _api(method, path, body) {
+  const opts = { method, headers: {} };
+  if (body !== undefined) {
+    opts.headers['Content-Type'] = 'application/json';
+    opts.body = JSON.stringify(body);
+  }
+  const r = await fetch('/mockup-studio/api' + path, opts);
+  if (!r.ok) {
+    const txt = await r.text();
+    throw new Error(`${method} ${path} → ${r.status}: ${txt}`);
+  }
+  return r.json();
+}
+
+async function loadDraftIndex() {
+  try {
+    const data = await _api('GET', '/folders');
+    draftStore.folders = data.folders || [];
+    draftStore.drafts  = data.drafts || [];
+  } catch (e) {
+    console.error('loadDraftIndex failed', e);
+    draftStore.folders = []; draftStore.drafts = [];
+  }
+  renderDraftsTree();
+  renderFolderPicker();
+}
+
+function renderFolderPicker() {
+  const sel = document.getElementById('draftFolderPick');
+  if (!sel) return;
+  const current = sel.value || '';
+  sel.innerHTML = '<option value="">— Unfiled —</option>' +
+    draftStore.folders.map(f =>
+      `<option value="${f.id}" ${draftStore.currentFolderId == f.id ? 'selected' : ''}>${_esc(f.name)}</option>`
+    ).join('');
+  if (!sel.value && current) sel.value = current;
+}
+
+function renderDraftsTree() {
+  const root = document.getElementById('draftsTree');
+  if (!root) return;
+  const byFolder = new Map();   // folder_id → drafts[]
+  for (const d of draftStore.drafts) {
+    const k = d.folder_id || 0;
+    if (!byFolder.has(k)) byFolder.set(k, []);
+    byFolder.get(k).push(d);
+  }
+  const sections = [];
+  // Unfiled first if any
+  const unfiled = byFolder.get(0) || [];
+  if (unfiled.length || draftStore.folders.length === 0) {
+    sections.push(_renderFolderBlock(null, 'Unfiled', unfiled));
+  }
+  for (const f of draftStore.folders) {
+    sections.push(_renderFolderBlock(f, f.name, byFolder.get(f.id) || []));
+  }
+  if (!sections.length) sections.push('<div class="df-empty">no drafts yet · click Save to start</div>');
+  root.innerHTML = sections.join('');
+  _wireDraftsTreeEvents(root);
+}
+
+function _renderFolderBlock(folderObj, label, drafts) {
+  const fid = folderObj ? folderObj.id : '';
+  const actions = folderObj ? `
+    <div class="df-folder-actions">
+      <button class="df-folder-btn" data-act="folder-rename" data-id="${fid}" title="Rename">✎</button>
+      <button class="df-folder-btn" data-act="folder-delete" data-id="${fid}" title="Delete folder">✕</button>
+    </div>` : '';
+  const items = drafts.map(d => `
+    <div class="df-draft ${draftStore.currentDraftId === d.id ? 'active' : ''}" data-draft-id="${d.id}">
+      <span class="df-draft-name" title="${_esc(d.name)}">${_esc(d.name)}</span>
+      <div class="df-draft-actions">
+        <button class="df-draft-btn" data-act="draft-load" data-id="${d.id}" title="Open">↺</button>
+        <button class="df-draft-btn danger" data-act="draft-delete" data-id="${d.id}" title="Delete">✕</button>
+      </div>
+    </div>
+  `).join('') || '<div class="df-empty">empty</div>';
+  return `
+    <div class="df-folder">
+      <div class="df-folder-head">📁 ${_esc(label)} <span style="color:var(--text-tertiary)">(${drafts.length})</span>${actions}</div>
+      ${items}
+    </div>`;
+}
+
+function _wireDraftsTreeEvents(root) {
+  root.querySelectorAll('[data-draft-id]').forEach(el => {
+    el.addEventListener('click', (e) => {
+      // Defer to action buttons inside if clicked
+      if (e.target.dataset.act) return;
+      const id = parseInt(el.dataset.draftId, 10);
+      loadDraftById(id);
+    });
+  });
+  root.querySelectorAll('[data-act]').forEach(btn => {
+    btn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      const id = parseInt(btn.dataset.id, 10);
+      const act = btn.dataset.act;
+      if (act === 'draft-load') return loadDraftById(id);
+      if (act === 'draft-delete') {
+        if (!confirm('Delete this draft? This cannot be undone.')) return;
+        await _api('DELETE', '/drafts/' + id);
+        if (draftStore.currentDraftId === id) {
+          draftStore.currentDraftId = null;
+          const nm = document.getElementById('currentDraftName');
+          if (nm) nm.value = '';
+        }
+        await loadDraftIndex();
+      }
+      if (act === 'folder-rename') {
+        const f = draftStore.folders.find(x => x.id === id);
+        const next = prompt('Rename folder:', f ? f.name : '');
+        if (!next || !next.trim()) return;
+        await _api('PATCH', '/folders/' + id, { name: next.trim() });
+        await loadDraftIndex();
+      }
+      if (act === 'folder-delete') {
+        if (!confirm('Delete this folder? Drafts inside move to Unfiled.')) return;
+        await _api('DELETE', '/folders/' + id);
+        await loadDraftIndex();
+      }
+    });
+  });
+}
+
+async function loadDraftById(id) {
+  try {
+    const full = await _api('GET', '/drafts/' + id);
+    _applyCanvasState(full.state);
+    draftStore.currentDraftId = full.id;
+    draftStore.currentName = full.name;
+    draftStore.currentFolderId = full.folder_id || null;
+    const nm = document.getElementById('currentDraftName');
+    const fp = document.getElementById('draftFolderPick');
+    if (nm) nm.value = full.name;
+    if (fp) fp.value = full.folder_id ? String(full.folder_id) : '';
+    renderDraftsTree();
+  } catch (e) {
+    alert('Failed to load draft:\n' + e.message);
+  }
+}
+
+async function saveCurrentAsDraft() {
+  const nameEl = document.getElementById('currentDraftName');
+  const folderEl = document.getElementById('draftFolderPick');
+  const name = (nameEl && nameEl.value || draftStore.currentName || '').trim() || 'Untitled mockup';
+  const folder_id = folderEl && folderEl.value ? parseInt(folderEl.value, 10) : null;
+  const btn = document.getElementById('saveDraftBtn');
+  const origText = btn.textContent;
+  btn.disabled = true; btn.textContent = '⏳ Saving…';
+  try {
+    const thumbnail = await _captureThumbnail();
+    const payload = {
+      id: draftStore.currentDraftId,   // null = create, set = update
+      name,
+      folder_id,
+      state: _serializeCanvasState(),
+      thumbnail,
+    };
+    const res = await _api('POST', '/drafts', payload);
+    draftStore.currentDraftId = res.draft.id;
+    draftStore.currentName = res.draft.name;
+    draftStore.currentFolderId = res.draft.folder_id || null;
+    await loadDraftIndex();
+    btn.textContent = '✓ Saved';
+  } catch (e) {
+    alert('Save failed:\n' + e.message);
+    btn.textContent = 'Try again';
+  } finally {
+    setTimeout(() => { btn.textContent = origText; btn.disabled = false; }, 1400);
+  }
+}
+
+async function createFolder() {
+  const name = prompt('New folder name:');
+  if (!name || !name.trim()) return;
+  try {
+    await _api('POST', '/folders', { name: name.trim() });
+    await loadDraftIndex();
+  } catch (e) {
+    alert('Create folder failed:\n' + e.message);
+  }
+}
+
+function _esc(s) {
+  return String(s == null ? '' : s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+// Wire the save button + new-folder button + folder picker change.
+(function _wireDraftButtons() {
+  const sb = document.getElementById('saveDraftBtn');
+  if (sb) sb.addEventListener('click', saveCurrentAsDraft);
+  const nb = document.getElementById('newFolderBtn');
+  if (nb) nb.addEventListener('click', createFolder);
+  const fp = document.getElementById('draftFolderPick');
+  if (fp) fp.addEventListener('change', () => {
+    draftStore.currentFolderId = fp.value ? parseInt(fp.value, 10) : null;
+  });
+  const nm = document.getElementById('currentDraftName');
+  if (nm) nm.addEventListener('input', () => { draftStore.currentName = nm.value; });
+})();
+loadDraftIndex();
+
+//
+// ─── Keyboard shortcuts ─────────────────────────────────────────────
+//
+document.addEventListener('keydown', (e) => {
+  // Don't hijack typing in inputs
+  const tag = (e.target.tagName || '').toLowerCase();
+  if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+
+  // Stage 18.8 — Escape always deselects, even with no layer focused.
+  // Stage 19i + 19k — Escape inside crop mode acts as Cancel: it
+  // restores the pre-crop snapshot, NOT the destructive Done path.
+  // Users expect Escape to be safe.
+  if (e.key === 'Escape') {
+    if (state.cropMode) {
+      exitCropMode({ commit: false });
+      return;
+    }
+    if (state.selectedId) {
+      state.selectedId = null;
+      renderLayerList();
+      renderLayerControls();
+      updateCanvasSelection();
+    }
+    return;
+  }
+
+  const layer = selectedLayerObj();
+  if (!layer) return;
+
+  const step = e.shiftKey ? 10 : 1;
+  let handled = true;
+  switch (e.key) {
+    case 'ArrowLeft':  layer.x -= step; break;
+    case 'ArrowRight': layer.x += step; break;
+    case 'ArrowUp':    layer.y -= step; break;
+    case 'ArrowDown':  layer.y += step; break;
+    case 'Delete':
+    case 'Backspace':
+      if (state.selectedId !== 'BG') deleteLayer(state.selectedId);
+      break;
+    case 'd':
+    case 'D':
+      if (e.ctrlKey || e.metaKey) {
+        if (state.selectedId !== 'BG') duplicateLayer(state.selectedId);
+      } else handled = false;
+      break;
+    default: handled = false;
+  }
+  if (handled) {
+    e.preventDefault();
+    renderCanvas();
+    renderLayerList();
+    syncInputs(layer);
+  }
+});
+
+//
+// ─── Export ─────────────────────────────────────────────────────────
+//
+// Both exports share the same setup: hide the selection ring (so it
+// doesn't get captured), grow the canvas-outer to the true canvas
+// pixel dims (so html2canvas sees a layout box the full size of what
+// it's rendering — important after the Stage 18.2 scaled-wrapper
+// change), and restore zoom on completion.
+//
+async function withFullSizeCanvas(fn) {
+  const canvas = document.getElementById('canvas');
+  const outer = document.getElementById('canvasOuter');
+  const origZoom = state.zoom;
+  const origFit = state.fitToWindow;
+  const wasSelected = state.selectedId;
+  const wasCropMode = state.cropMode;
+  const wasCropTarget = state.cropTargetId;
+
+  // Render at 1:1 so html-to-image captures full-resolution pixels.
+  // Stage 19p — also exit crop mode silently (no bake / no revert);
+  // the crop handles & overlay would otherwise bake into the PNG.
+  state.selectedId = null;
+  state.cropMode = false;
+  state.cropTargetId = null;
+  state.zoom = 1;
+  state.fitToWindow = false;
+  outer.style.width = state.canvas.width + 'px';
+  outer.style.height = state.canvas.height + 'px';
+  canvas.style.transform = 'scale(1)';
+  // Stage 19p HOTFIX — actually REMOVE the selection visuals from
+  // the DOM before snapshotting. Just nulling state.selectedId
+  // wasn't enough: the dashed `.layer-outline` and resize handles
+  // attached by the last selection were still children of the
+  // selected stage element and rasterised into the export. User
+  // reported the indigo rectangle + dots appearing in their
+  // exported PNG (2026-05-28). updateCanvasSelection() removes
+  // every .handle / .crop-handle / .crop-overlay / .layer-outline
+  // and (because state.selectedId is now null) attaches nothing.
+  updateCanvasSelection();
+  // Force layout to settle before snapshot.
+  await new Promise(r => requestAnimationFrame(r));
+
+  try {
+    return await fn(canvas);
+  } finally {
+    state.selectedId = wasSelected;
+    state.cropMode = wasCropMode;
+    state.cropTargetId = wasCropTarget;
+    state.zoom = origZoom;
+    state.fitToWindow = origFit;
+    renderCanvas();
+  }
+}
+
+// Stage 18.6 — unified snapshot helper.
+//
+// htmlToImage.toCanvas() returns a real <canvas> (same as html2canvas
+// but rendered via SVG foreignObject — the browser does the actual
+// rasterization, so what's on screen is what hits the canvas, no
+// hand-rolled transform interpretation involved).
+//
+// pixelRatio:1 keeps the output at canvas-W × canvas-H (1600×1200
+// nominal). Bumping to 2 would double-resolution but inflate files;
+// for Dribbble shots 1× is already crisp at the standard 1600 width.
+//
+// cacheBust:true appends a ?_t= query to every fetched resource so a
+// previously-loaded image in the browser cache that's now stale (from
+// a fresh upload) doesn't bake into the export.
+async function snapshotCanvasElement(canvas) {
+  return await htmlToImage.toCanvas(canvas, {
+    width: state.canvas.width,
+    height: state.canvas.height,
+    pixelRatio: 1,
+    cacheBust: true,
+    backgroundColor: null,
+    // skipFonts=false lets it pull web fonts into the SVG so text
+    // renders the same as on screen. canvasWidth/Height pin the
+    // output to true canvas dims regardless of the element's
+    // bounding rect (which can fluctuate during the export wrapper's
+    // zoom-reset).
+    canvasWidth: state.canvas.width,
+    canvasHeight: state.canvas.height,
+  });
+}
+
+// ─── PNG ────────────────────────────────────────────────────────────
+document.getElementById('exportBtn').addEventListener('click', async () => {
+  const btn = document.getElementById('exportBtn');
+  const orig = btn.textContent;
+  btn.textContent = '⏳ Rendering…'; btn.disabled = true;
+  try {
+    await withFullSizeCanvas(async (canvas) => {
+      const result = await snapshotCanvasElement(canvas);
+      const link = document.createElement('a');
+      link.download = `mockup-${state.canvas.width}x${state.canvas.height}-${Date.now()}.png`;
+      link.href = result.toDataURL('image/png');
+      link.click();
+    });
+    btn.textContent = '✓ Exported';
+  } catch (e) {
+    console.error('PNG export failed:', e);
+    alert('PNG export failed:\n' + (e && e.message ? e.message : e));
+    btn.textContent = 'Try again';
+  } finally {
+    setTimeout(() => { btn.textContent = orig; btn.disabled = false; }, 1400);
+  }
+});
+
+// ─── WebM video ─────────────────────────────────────────────────────
+//
+// Same snapshot pipeline as PNG, but instead of one frame we capture
+// VIDEO_FRAMES of them, blitting each into an off-screen <canvas>
+// whose captureStream() feeds a MediaRecorder. The off-screen canvas
+// produces a 5-second WebM clip (100 frames @ 20fps) that captures
+// any animated layers (videos looping, etc.) over the static
+// composition.
+//
+// htmlToImage is still slow per-frame (foreignObject serialization
+// dominates), so recorded duration ≠ wall-clock time. We pace
+// playback by VIDEO_FPS so the output is always 5 real seconds.
+//
+const VIDEO_FRAMES = 100;       // 100 frames @ 20fps = 5 seconds
+const VIDEO_FPS = 20;
+document.getElementById('exportVideoBtn').addEventListener('click', async () => {
+  const btn = document.getElementById('exportVideoBtn');
+  const orig = btn.textContent;
+  btn.disabled = true;
+
+  // MediaRecorder support check
+  if (typeof MediaRecorder === 'undefined' || !HTMLCanvasElement.prototype.captureStream) {
+    alert('Video export needs MediaRecorder + canvas.captureStream — not supported in this browser.');
+    btn.disabled = false; return;
+  }
+  // Pick the best supported WebM codec
+  const mimeCandidates = [
+    'video/webm;codecs=vp9',
+    'video/webm;codecs=vp8',
+    'video/webm',
+  ];
+  const mime = mimeCandidates.find(m => MediaRecorder.isTypeSupported(m));
+  if (!mime) {
+    alert('No WebM codec available in this browser.');
+    btn.disabled = false; return;
+  }
+
+  try {
+    await withFullSizeCanvas(async (canvas) => {
+      // Off-screen canvas at true resolution.
+      const off = document.createElement('canvas');
+      off.width = state.canvas.width;
+      off.height = state.canvas.height;
+      const ctx = off.getContext('2d');
+
+      const stream = off.captureStream(VIDEO_FPS);
+      const chunks = [];
+      const recorder = new MediaRecorder(stream, { mimeType: mime });
+      recorder.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
+      const stopped = new Promise(r => { recorder.onstop = r; });
+      recorder.start();
+
+      for (let i = 0; i < VIDEO_FRAMES; i++) {
+        btn.textContent = `🎬 ${i + 1}/${VIDEO_FRAMES}…`;
+        const snap = await snapshotCanvasElement(canvas);
+        ctx.drawImage(snap, 0, 0);
+        // Wait one frame interval so the recorder picks up this paint
+        // as a distinct frame (without this it can deduplicate fast
+        // successive draws as a single frame).
+        await new Promise(r => setTimeout(r, 1000 / VIDEO_FPS));
+      }
+
+      recorder.stop();
+      await stopped;
+      const blob = new Blob(chunks, { type: mime });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.download = `mockup-${state.canvas.width}x${state.canvas.height}-${Date.now()}.webm`;
+      link.href = url;
+      link.click();
+      // Free the object URL after a tick so the click finishes first.
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+    });
+    btn.textContent = '✓ Exported';
+  } catch (e) {
+    console.error('Video export failed:', e);
+    alert('Video export failed:\n' + (e && e.message ? e.message : e));
+    btn.textContent = 'Try again';
+  } finally {
+    setTimeout(() => { btn.textContent = orig; btn.disabled = false; }, 1400);
+  }
+});
+
+//
+// Stage 18.8 — click-away to deselect. Mousedown anywhere inside the
+// viewport that isn't a layer-stage (or one of its children) clears
+// the selection. BG layer has pointer-events:none so clicks "through"
+// it land here. Also closes the side-panel selected view.
+//
+['canvasViewport', 'canvasOuter', 'canvas'].forEach(id => {
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.addEventListener('mousedown', e => {
+    // Bail if the click landed on (or inside) a non-bg layer stage,
+    // a handle, or a button — those have their own handlers.
+    if (e.target.closest('.layer-stage:not(.bg-stage)')) return;
+    if (e.target.closest('.handle, button, input, select, a')) return;
+    if (!state.selectedId) return;
+    state.selectedId = null;
+    renderLayerList();
+    renderLayerControls();
+    updateCanvasSelection();
+  });
+});
+
+//
+// ─── Boot ────────────────────────────────────────────────────────────
+//
+renderAll();
+loadImages();
+// First fit after layout settles
+requestAnimationFrame(() => { state.zoom = fitZoom(); renderCanvas(); });
+</script>
+</body>
+</html>

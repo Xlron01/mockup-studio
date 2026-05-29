@@ -1,0 +1,82 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.egg
+*.egg-info/
+.Python
+build/
+dist/
+.eggs/
+pip-log.txt
+pip-delete-this-directory.txt
+
+# Virtual environments
+.venv/
+venv/
+env/
+ENV/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+desktop.ini
+ehthumbs.db
+$RECYCLE.BIN/
+
+# Secrets — NEVER commit
+.env
+.env.local
+*.pem
+*.key
+
+# Database files (default location)
+data/
+!data/.gitkeep
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+
+# User-supplied screenshots — strictly local content
+images/*
+!images/.gitkeep
+
+# Test artefacts
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+.tox/
+
+# Logs
+*.log
+logs/
+
+# Node tooling (if a future build step is added)
+node_modules/
+.npm/
+.pnpm-store/
+package-lock.json
+yarn.lock
+
+# Backups / temp output
+backups/
+*.bak
+*.tmp
+~$*
+exports/
+
+# Deployment tool scratch
+.wrangler/
+.fly/
+.railway/
+.vercel/
