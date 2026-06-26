@@ -120,6 +120,158 @@ def serve_image(filename: str):
     )
 
 
+# ─── Font discovery & serving ─────────────────────────────────────────
+_FONTS_DIR = Path(__file__).resolve().parents[2] / "fonts"
+_FONT_EXTS = {".woff2", ".woff", ".ttf", ".otf"}
+# Preferred order — woff2 is smallest/fastest, otf is last resort
+_FONT_EXT_PRIORITY = {".woff2": 0, ".woff": 1, ".ttf": 2, ".otf": 3}
+
+# Weight keywords → numeric CSS font-weight. Checked against the
+# filename (case-insensitive). First match wins, so order matters:
+# "SemiBold" must be checked before "Bold" since both contain "Bold".
+_WEIGHT_MAP = [
+    ("thin", "100"),
+    ("hairline", "100"),
+    ("extralight", "200"),
+    ("ultralight", "200"),
+    ("light", "300"),
+    ("regular", "400"),
+    ("normal", "400"),
+    ("book", "400"),
+    ("medium", "500"),
+    ("semibold", "600"),
+    ("demibold", "600"),
+    ("bold", "700"),
+    ("extrabold", "800"),
+    ("ultrabold", "800"),
+    ("black", "900"),
+    ("heavy", "900"),
+]
+
+
+def _derive_family_name(dirname: str) -> str:
+    """Turn a directory name like 'Poppins_Complete' into 'Poppins'.
+
+    Handles camelCase (BebasNeue → Bebas Neue), underscores, and hyphens.
+    """
+    name = dirname
+    # Strip trailing _Complete
+    if name.endswith("_Complete"):
+        name = name[: -len("_Complete")]
+    # Split camelCase: insert space before uppercase letters following lowercase
+    import re
+    name = re.sub(r'([a-z])([A-Z])', r'\1 \2', name)
+    # Replace _ and - with spaces
+    name = name.replace("_", " ").replace("-", " ")
+    # Title-case each word
+    return " ".join(w.capitalize() for w in name.split())
+
+
+def _extract_weight(filename: str) -> str:
+    """Extract CSS font-weight from a filename like 'Poppins-Bold.woff2'."""
+    stem = Path(filename).stem.lower()
+    # Variable fonts cover the full weight range
+    if "variablefont" in stem or "variable" in stem:
+        return "100 900"
+    for keyword, weight in _WEIGHT_MAP:
+        if keyword in stem:
+            return weight
+    # No keyword found → assume Regular
+    return "400"
+
+
+def _extract_style(filename: str) -> str:
+    """Extract 'italic' or 'normal' from a filename."""
+    return "italic" if "italic" in Path(filename).stem.lower() else "normal"
+
+
+def _font_format_for(ext: str) -> str:
+    """Return the CSS format() string for a font extension."""
+    return {
+        ".woff2": "woff2",
+        ".woff": "woff",
+        ".ttf": "truetype",
+        ".otf": "opentype",
+    }.get(ext.lower(), "truetype")
+
+
+@bp.get("/api/fonts")
+def list_fonts():
+    """Discover all usable fonts in the fonts/ folder.
+
+    Walks each top-level subdirectory, collects font files, and groups
+    them by family. Returns a list of families, each with an array of
+    file entries containing the serving URL, CSS weight, style, and
+    format. The frontend injects @font-face declarations from this
+    data so any font dropped into the folder becomes available.
+    """
+    if not _FONTS_DIR.exists():
+        return jsonify({"fonts": []})
+
+    families = {}  # family_name → { weight → best file entry }
+
+    for entry in _FONTS_DIR.iterdir():
+        if not entry.is_dir() or entry.name.startswith("_") or entry.name.startswith("."):
+            continue
+
+        family_name = _derive_family_name(entry.name)
+
+        # Recursively find all font files under this directory
+        for font_path in entry.rglob("*"):
+            if not font_path.is_file():
+                continue
+            ext = font_path.suffix.lower()
+            if ext not in _FONT_EXTS:
+                continue
+
+            # Relative path from fonts/ root for the URL
+            rel = font_path.relative_to(_FONTS_DIR)
+            url = f"/mockup-studio/fonts/{rel.as_posix()}"
+            weight = _extract_weight(font_path.name)
+            style = _extract_style(font_path.name)
+
+            # Key: weight + style (so Regular + Italic are separate)
+            key = (weight, style)
+
+            # Keep only the best format per weight+style
+            existing = families.setdefault(family_name, {}).get(key)
+            new_prio = _FONT_EXT_PRIORITY.get(ext, 99)
+            if existing is None or new_prio < existing["_prio"]:
+                families[family_name][key] = {
+                    "url": url,
+                    "weight": weight,
+                    "style": style,
+                    "format": _font_format_for(ext),
+                    "_prio": new_prio,
+                }
+
+    # Build the response array, sorted by family name
+    result = []
+    for family_name in sorted(families.keys()):
+        files = sorted(
+            families[family_name].values(),
+            key=lambda f: (int(f["weight"].split()[0]) if f["weight"].split()[0].isdigit() else 400, f["style"]),
+        )
+        # Strip the internal _prio key
+        clean = [{"url": f["url"], "weight": f["weight"], "style": f["style"], "format": f["format"]} for f in files]
+        result.append({"family": family_name, "files": clean})
+
+    return jsonify({"fonts": result})
+
+
+@bp.get("/fonts/<path:filename>")
+def serve_font(filename: str):
+    """Serve one font file from the fonts folder with long cache."""
+    if not _FONTS_DIR.exists():
+        abort(404)
+    return send_from_directory(
+        _FONTS_DIR,
+        filename,
+        as_attachment=False,
+        max_age=86400,  # cache 24h — fonts never change once dropped
+    )
+
+
 # ─── Stage 19f — Drafts / Folders API ─────────────────────────────────
 #
 # Server-side persistence for the Mockup Studio canvas. Frontend

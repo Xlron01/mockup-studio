@@ -1,0 +1,66 @@
+{
+  "id": "assets-fonts",
+  "type": "asset",
+  "category": "fonts",
+  "label": "fonts (catalog: 289 files)",
+  "source": "user",
+  "search": {
+    "keywords": [
+      "fonts",
+      "asset"
+    ],
+    "mood": [
+      "neutral"
+    ],
+    "industry_fit": [
+      "general"
+    ]
+  },
+  "preview": {
+    "type": "catalog",
+    "src": ""
+  },
+  "code": {
+    "html": "",
+    "deps": []
+  },
+  "asset_catalog": {
+    "count": 289,
+    "by_ext": {
+      ".otf": 44,
+      ".eot": 43,
+      ".ttf": 101,
+      ".woff": 43,
+      ".woff2": 43,
+      ".png": 14,
+      ".jpg": 1
+    },
+    "path": "assets/fonts"
+  },
+  "_rel_dir": "assets/fonts",
+  "design_dna": {
+    "color_temperature": "dark/cool",
+    "typography": "heavy",
+    "corner_treatment": "rounded",
+    "layout_bias": "asymmetric",
+    "depth": "layered-depth",
+    "density": "tight"
+  },
+  "design_dna_meta": {
+    "confirmed_by_user": true,
+    "confirmed_at": "2026-05-18",
+    "rubric_ref": "library/_design_dna.meta.json"
+  },
+  "taxonomy_meta": {
+    "applied": true,
+    "rubric_ref": "library/_taxonomy.meta.json"
+  },
+  "tags": [],
+  "effects_meta": {
+    "applied": true,
+    "detected": [],
+    "low_confidence": [],
+    "overridden": false,
+    "rubric_ref": "library/_effects.meta.json"
+  }
+}

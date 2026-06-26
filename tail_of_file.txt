@@ -1,0 +1,714 @@
+function renderAll() {
+  renderCanvas();
+  renderLayerList();
+  renderGradientGrid();
+  renderBgImagePicker();
+  renderLayerControls();
+}
+
+//
+// ─── Canvas preset wiring ───────────────────────────────────────────
+//
+const presetSelect = document.getElementById('presetSelect');
+const canvasW = document.getElementById('canvasW');
+const canvasH = document.getElementById('canvasH');
+
+presetSelect.addEventListener('change', () => {
+  const v = presetSelect.value;
+  if (v === 'custom') return;
+  const [w, h] = v.split('x').map(Number);
+  state.canvas.width = w; state.canvas.height = h;
+  canvasW.value = w; canvasH.value = h;
+  state.fitToWindow = true;
+  renderCanvas();
+});
+[canvasW, canvasH].forEach(inp => {
+  inp.addEventListener('input', () => {
+    state.canvas.width = parseInt(canvasW.value, 10) || 800;
+    state.canvas.height = parseInt(canvasH.value, 10) || 600;
+    presetSelect.value = 'custom';
+    renderCanvas();
+  });
+});
+
+document.getElementById('addLayerBtn').onclick = addLayer;
+window.addEventListener('resize', () => { if (state.fitToWindow) renderCanvas(); });
+
+//
+// ─── Stage 19c/d/e — Canvas FX panel handlers ──────────────────────
+//
+// All four canvas-level controls (Noise, Blur, Scene, VFX) live in
+// the left sidebar — i.e. they're global, not per-layer. Wired ONCE
+// on boot (no per-render rebinding) because the sidebar HTML is
+// static, unlike the per-layer side panel.
+//
+function _wireCanvasFxControls() {
+  // ─ Bg Effects — Noise slider
+  const noise = document.getElementById('bgNoiseSlider');
+  const noiseV = document.getElementById('bgNoiseVal');
+  if (noise) noise.addEventListener('input', () => {
+    state.bgNoise = parseInt(noise.value, 10) || 0;
+    if (noiseV) noiseV.textContent = state.bgNoise;
+    renderCanvas();
+  });
+
+  // ─ Bg Effects — Blur slider
+  const blur = document.getElementById('bgBlurSlider');
+  const blurV = document.getElementById('bgBlurVal');
+  if (blur) blur.addEventListener('input', () => {
+    state.bgBlur = parseInt(blur.value, 10) || 0;
+    if (blurV) blurV.textContent = state.bgBlur;
+    renderCanvas();
+  });
+
+  // ─ Scene — preset buttons
+  document.querySelectorAll('#sceneRow [data-scene]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      state.shadowScene = btn.dataset.scene;
+      document.querySelectorAll('#sceneRow [data-scene]').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      renderCanvas();
+    });
+  });
+  // ─ Scene — underlay/overlay toggle
+  document.querySelectorAll('#scenePosRow [data-scene-pos]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      state.shadowScenePosition = btn.dataset.scenePos;
+      document.querySelectorAll('#scenePosRow [data-scene-pos]').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      renderCanvas();
+    });
+  });
+  // ─ Scene — strength slider
+  const strength = document.getElementById('sceneStrengthSlider');
+  const strengthV = document.getElementById('sceneStrengthVal');
+  if (strength) strength.addEventListener('input', () => {
+    state.shadowSceneStrength = parseInt(strength.value, 10) || 0;
+    if (strengthV) strengthV.textContent = state.shadowSceneStrength;
+    renderCanvas();
+  });
+
+  // ─ VFX — preset buttons
+  document.querySelectorAll('#vfxRow [data-vfx], .fx-row [data-vfx]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      state.vfx = btn.dataset.vfx;
+      document.querySelectorAll('[data-vfx]').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      renderCanvas();
+    });
+  });
+}
+_wireCanvasFxControls();
+
+//
+// ─── Stage 19f — Drafts & Folders (server-persisted) ───────────────
+//
+// The canvas state up to Stage 19e lives only in this tab. Refresh
+// the page and you lose everything. This module talks to the new
+// /mockup-studio/api/{folders,drafts} endpoints to persist canvas
+// snapshots so the user can:
+//   - save the current composition with a name + folder
+//   - browse a tree of saved drafts in the left sidebar
+//   - one-click reload any draft into the editor
+//   - rename / re-folder / delete drafts
+//   - create / rename / delete folders
+//
+// The full editor `state` object plus a small thumbnail data URL are
+// sent verbatim on save. On load we apply the blob to `state`, reset
+// nextId based on the highest layer id, and redraw everything.
+//
+const draftStore = {
+  folders: [],
+  drafts: [],
+  currentDraftId: null,
+  currentName: '',
+  currentFolderId: null,
+};
+
+// ─ Capture / restore — the serializable surface of `state`.
+// We intentionally OMIT availableImages (rebuilt from /api/images on
+// every page load — not part of the composition) and selectedId (a
+// UI ephemeral, not worth round-tripping).
+function _serializeCanvasState() {
+  return {
+    schema_version: 1,
+    canvas: state.canvas,
+    bgGradient: state.bgGradient,
+    bgLayer: state.bgLayer,
+    layers: state.layers,
+    bgNoise: state.bgNoise,
+    bgBlur: state.bgBlur,
+    shadowScene: state.shadowScene,
+    shadowScenePosition: state.shadowScenePosition,
+    shadowSceneStrength: state.shadowSceneStrength,
+    vfx: state.vfx,
+    zoom: state.zoom,
+    fitToWindow: state.fitToWindow,
+  };
+}
+
+function _applyCanvasState(blob) {
+  if (!blob || typeof blob !== 'object') return;
+  if (blob.canvas) state.canvas = blob.canvas;
+  state.bgGradient           = blob.bgGradient ?? state.bgGradient;
+  state.bgLayer              = blob.bgLayer ?? null;
+  state.layers               = Array.isArray(blob.layers) ? blob.layers : [];
+  state.bgNoise              = blob.bgNoise ?? 0;
+  state.bgBlur               = blob.bgBlur ?? 0;
+  state.shadowScene          = blob.shadowScene ?? 'none';
+  state.shadowScenePosition  = blob.shadowScenePosition ?? 'underlay';
+  state.shadowSceneStrength  = blob.shadowSceneStrength ?? 50;
+  state.vfx                  = blob.vfx ?? 'none';
+  state.zoom                 = blob.zoom ?? state.zoom;
+  state.fitToWindow          = blob.fitToWindow ?? false;
+  state.selectedId = null;
+  // Refresh the L-id counter so new layers don't collide with loaded ones
+  let maxN = 0;
+  for (const l of state.layers) {
+    const n = parseInt((l.id || '').slice(1), 10);
+    if (!isNaN(n) && n > maxN) maxN = n;
+  }
+  nextId = maxN + 1;
+  // Mirror the canvas inputs in the left sidebar.
+  const cw = document.getElementById('canvasW');
+  const ch = document.getElementById('canvasH');
+  if (cw) cw.value = state.canvas.width;
+  if (ch) ch.value = state.canvas.height;
+  // Sync the sidebar fx controls to match the loaded state.
+  _syncCanvasFxInputs();
+  renderAll();
+  // Stage 19h — re-probe bg natural dims for the Match button.
+  if (typeof _updateMatchBgResButton === 'function') _updateMatchBgResButton();
+}
+
+function _syncCanvasFxInputs() {
+  const setIf = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
+  const setTx = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+  setIf('bgNoiseSlider',       state.bgNoise);    setTx('bgNoiseVal',       state.bgNoise);
+  setIf('bgBlurSlider',        state.bgBlur);     setTx('bgBlurVal',        state.bgBlur);
+  setIf('sceneStrengthSlider', state.shadowSceneStrength);
+  setTx('sceneStrengthVal',    state.shadowSceneStrength);
+  document.querySelectorAll('#sceneRow [data-scene]').forEach(b => {
+    b.classList.toggle('active', b.dataset.scene === state.shadowScene);
+  });
+  document.querySelectorAll('#scenePosRow [data-scene-pos]').forEach(b => {
+    b.classList.toggle('active', b.dataset.scenePos === state.shadowScenePosition);
+  });
+  document.querySelectorAll('[data-vfx]').forEach(b => {
+    b.classList.toggle('active', b.dataset.vfx === state.vfx);
+  });
+}
+
+// ─ Thumbnail — downscaled snapshot of the canvas. Keeps the saved
+// row small (~30KB) while still being recognisable in the tree.
+async function _captureThumbnail() {
+  try {
+    const canvas = document.getElementById('canvas');
+    if (!canvas) return null;
+    // Render at 1:1, then squash down to 240px wide on an off-screen
+    // canvas via drawImage with smoothing.
+    return await new Promise((resolve) => {
+      withFullSizeCanvas(async (live) => {
+        const snap = await snapshotCanvasElement(live);
+        const targetW = 240;
+        const targetH = Math.round(snap.height * (targetW / snap.width));
+        const off = document.createElement('canvas');
+        off.width = targetW; off.height = targetH;
+        const ctx = off.getContext('2d');
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(snap, 0, 0, targetW, targetH);
+        resolve(off.toDataURL('image/png'));
+      }).catch(() => resolve(null));
+    });
+  } catch (e) {
+    console.warn('thumb capture failed', e);
+    return null;
+  }
+}
+
+// ─ API helpers
+async function _api(method, path, body) {
+  const opts = { method, headers: {} };
+  if (body !== undefined) {
+    opts.headers['Content-Type'] = 'application/json';
+    opts.body = JSON.stringify(body);
+  }
+  const r = await fetch('/mockup-studio/api' + path, opts);
+  if (!r.ok) {
+    const txt = await r.text();
+    throw new Error(`${method} ${path} → ${r.status}: ${txt}`);
+  }
+  return r.json();
+}
+
+async function loadDraftIndex() {
+  try {
+    const data = await _api('GET', '/folders');
+    draftStore.folders = data.folders || [];
+    draftStore.drafts  = data.drafts || [];
+  } catch (e) {
+    console.error('loadDraftIndex failed', e);
+    draftStore.folders = []; draftStore.drafts = [];
+  }
+  renderDraftsTree();
+  renderFolderPicker();
+}
+
+function renderFolderPicker() {
+  const sel = document.getElementById('draftFolderPick');
+  if (!sel) return;
+  const current = sel.value || '';
+  sel.innerHTML = '<option value="">— Unfiled —</option>' +
+    draftStore.folders.map(f =>
+      `<option value="${f.id}" ${draftStore.currentFolderId == f.id ? 'selected' : ''}>${_esc(f.name)}</option>`
+    ).join('');
+  if (!sel.value && current) sel.value = current;
+}
+
+function renderDraftsTree() {
+  const root = document.getElementById('draftsTree');
+  if (!root) return;
+  const byFolder = new Map();   // folder_id → drafts[]
+  for (const d of draftStore.drafts) {
+    const k = d.folder_id || 0;
+    if (!byFolder.has(k)) byFolder.set(k, []);
+    byFolder.get(k).push(d);
+  }
+  const sections = [];
+  // Unfiled first if any
+  const unfiled = byFolder.get(0) || [];
+  if (unfiled.length || draftStore.folders.length === 0) {
+    sections.push(_renderFolderBlock(null, 'Unfiled', unfiled));
+  }
+  for (const f of draftStore.folders) {
+    sections.push(_renderFolderBlock(f, f.name, byFolder.get(f.id) || []));
+  }
+  if (!sections.length) sections.push('<div class="df-empty">no drafts yet · click Save to start</div>');
+  root.innerHTML = sections.join('');
+  _wireDraftsTreeEvents(root);
+}
+
+function _renderFolderBlock(folderObj, label, drafts) {
+  const fid = folderObj ? folderObj.id : '';
+  const actions = folderObj ? `
+    <div class="df-folder-actions">
+      <button class="df-folder-btn" data-act="folder-rename" data-id="${fid}" title="Rename">✎</button>
+      <button class="df-folder-btn" data-act="folder-delete" data-id="${fid}" title="Delete folder">✕</button>
+    </div>` : '';
+  const items = drafts.map(d => `
+    <div class="df-draft ${draftStore.currentDraftId === d.id ? 'active' : ''}" data-draft-id="${d.id}">
+      <span class="df-draft-name" title="${_esc(d.name)}">${_esc(d.name)}</span>
+      <div class="df-draft-actions">
+        <button class="df-draft-btn" data-act="draft-load" data-id="${d.id}" title="Open">↺</button>
+        <button class="df-draft-btn danger" data-act="draft-delete" data-id="${d.id}" title="Delete">✕</button>
+      </div>
+    </div>
+  `).join('') || '<div class="df-empty">empty</div>';
+  return `
+    <div class="df-folder">
+      <div class="df-folder-head">📁 ${_esc(label)} <span style="color:var(--text-tertiary)">(${drafts.length})</span>${actions}</div>
+      ${items}
+    </div>`;
+}
+
+function _wireDraftsTreeEvents(root) {
+  root.querySelectorAll('[data-draft-id]').forEach(el => {
+    el.addEventListener('click', (e) => {
+      // Defer to action buttons inside if clicked
+      if (e.target.dataset.act) return;
+      const id = parseInt(el.dataset.draftId, 10);
+      loadDraftById(id);
+    });
+  });
+  root.querySelectorAll('[data-act]').forEach(btn => {
+    btn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      const id = parseInt(btn.dataset.id, 10);
+      const act = btn.dataset.act;
+      if (act === 'draft-load') return loadDraftById(id);
+      if (act === 'draft-delete') {
+        if (!confirm('Delete this draft? This cannot be undone.')) return;
+        await _api('DELETE', '/drafts/' + id);
+        if (draftStore.currentDraftId === id) {
+          draftStore.currentDraftId = null;
+          const nm = document.getElementById('currentDraftName');
+          if (nm) nm.value = '';
+        }
+        await loadDraftIndex();
+      }
+      if (act === 'folder-rename') {
+        const f = draftStore.folders.find(x => x.id === id);
+        const next = prompt('Rename folder:', f ? f.name : '');
+        if (!next || !next.trim()) return;
+        await _api('PATCH', '/folders/' + id, { name: next.trim() });
+        await loadDraftIndex();
+      }
+      if (act === 'folder-delete') {
+        if (!confirm('Delete this folder? Drafts inside move to Unfiled.')) return;
+        await _api('DELETE', '/folders/' + id);
+        await loadDraftIndex();
+      }
+    });
+  });
+}
+
+async function loadDraftById(id) {
+  try {
+    const full = await _api('GET', '/drafts/' + id);
+    _applyCanvasState(full.state);
+    draftStore.currentDraftId = full.id;
+    draftStore.currentName = full.name;
+    draftStore.currentFolderId = full.folder_id || null;
+    const nm = document.getElementById('currentDraftName');
+    const fp = document.getElementById('draftFolderPick');
+    if (nm) nm.value = full.name;
+    if (fp) fp.value = full.folder_id ? String(full.folder_id) : '';
+    renderDraftsTree();
+  } catch (e) {
+    alert('Failed to load draft:\n' + e.message);
+  }
+}
+
+async function saveCurrentAsDraft() {
+  const nameEl = document.getElementById('currentDraftName');
+  const folderEl = document.getElementById('draftFolderPick');
+  const name = (nameEl && nameEl.value || draftStore.currentName || '').trim() || 'Untitled mockup';
+  const folder_id = folderEl && folderEl.value ? parseInt(folderEl.value, 10) : null;
+  const btn = document.getElementById('saveDraftBtn');
+  const origText = btn.textContent;
+  btn.disabled = true; btn.textContent = '⏳ Saving…';
+  try {
+    const thumbnail = await _captureThumbnail();
+    const payload = {
+      id: draftStore.currentDraftId,   // null = create, set = update
+      name,
+      folder_id,
+      state: _serializeCanvasState(),
+      thumbnail,
+    };
+    const res = await _api('POST', '/drafts', payload);
+    draftStore.currentDraftId = res.draft.id;
+    draftStore.currentName = res.draft.name;
+    draftStore.currentFolderId = res.draft.folder_id || null;
+    await loadDraftIndex();
+    btn.textContent = '✓ Saved';
+  } catch (e) {
+    alert('Save failed:\n' + e.message);
+    btn.textContent = 'Try again';
+  } finally {
+    setTimeout(() => { btn.textContent = origText; btn.disabled = false; }, 1400);
+  }
+}
+
+async function createFolder() {
+  const name = prompt('New folder name:');
+  if (!name || !name.trim()) return;
+  try {
+    await _api('POST', '/folders', { name: name.trim() });
+    await loadDraftIndex();
+  } catch (e) {
+    alert('Create folder failed:\n' + e.message);
+  }
+}
+
+function _esc(s) {
+  return String(s == null ? '' : s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+// Wire the save button + new-folder button + folder picker change.
+(function _wireDraftButtons() {
+  const sb = document.getElementById('saveDraftBtn');
+  if (sb) sb.addEventListener('click', saveCurrentAsDraft);
+  const nb = document.getElementById('newFolderBtn');
+  if (nb) nb.addEventListener('click', createFolder);
+  const fp = document.getElementById('draftFolderPick');
+  if (fp) fp.addEventListener('change', () => {
+    draftStore.currentFolderId = fp.value ? parseInt(fp.value, 10) : null;
+  });
+  const nm = document.getElementById('currentDraftName');
+  if (nm) nm.addEventListener('input', () => { draftStore.currentName = nm.value; });
+})();
+loadDraftIndex();
+
+//
+// ─── Keyboard shortcuts ─────────────────────────────────────────────
+//
+document.addEventListener('keydown', (e) => {
+  // Don't hijack typing in inputs
+  const tag = (e.target.tagName || '').toLowerCase();
+  if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+
+  // Stage 18.8 — Escape always deselects, even with no layer focused.
+  // Stage 19i + 19k — Escape inside crop mode acts as Cancel: it
+  // restores the pre-crop snapshot, NOT the destructive Done path.
+  // Users expect Escape to be safe.
+  if (e.key === 'Escape') {
+    if (state.cropMode) {
+      exitCropMode({ commit: false });
+      return;
+    }
+    if (state.selectedId) {
+      state.selectedId = null;
+      renderLayerList();
+      renderLayerControls();
+      updateCanvasSelection();
+    }
+    return;
+  }
+
+  const layer = selectedLayerObj();
+  if (!layer) return;
+
+  const step = e.shiftKey ? 10 : 1;
+  let handled = true;
+  switch (e.key) {
+    case 'ArrowLeft':  layer.x -= step; break;
+    case 'ArrowRight': layer.x += step; break;
+    case 'ArrowUp':    layer.y -= step; break;
+    case 'ArrowDown':  layer.y += step; break;
+    case 'Delete':
+    case 'Backspace':
+      if (state.selectedId !== 'BG') deleteLayer(state.selectedId);
+      break;
+    case 'd':
+    case 'D':
+      if (e.ctrlKey || e.metaKey) {
+        if (state.selectedId !== 'BG') duplicateLayer(state.selectedId);
+      } else handled = false;
+      break;
+    default: handled = false;
+  }
+  if (handled) {
+    e.preventDefault();
+    renderCanvas();
+    renderLayerList();
+    syncInputs(layer);
+  }
+});
+
+//
+// ─── Export ─────────────────────────────────────────────────────────
+//
+// Both exports share the same setup: hide the selection ring (so it
+// doesn't get captured), grow the canvas-outer to the true canvas
+// pixel dims (so html2canvas sees a layout box the full size of what
+// it's rendering — important after the Stage 18.2 scaled-wrapper
+// change), and restore zoom on completion.
+//
+async function withFullSizeCanvas(fn) {
+  const canvas = document.getElementById('canvas');
+  const outer = document.getElementById('canvasOuter');
+  const origZoom = state.zoom;
+  const origFit = state.fitToWindow;
+  const wasSelected = state.selectedId;
+  const wasCropMode = state.cropMode;
+  const wasCropTarget = state.cropTargetId;
+
+  // Render at 1:1 so html-to-image captures full-resolution pixels.
+  // Stage 19p — also exit crop mode silently (no bake / no revert);
+  // the crop handles & overlay would otherwise bake into the PNG.
+  state.selectedId = null;
+  state.cropMode = false;
+  state.cropTargetId = null;
+  state.zoom = 1;
+  state.fitToWindow = false;
+  outer.style.width = state.canvas.width + 'px';
+  outer.style.height = state.canvas.height + 'px';
+  canvas.style.transform = 'scale(1)';
+  // Stage 19p HOTFIX — actually REMOVE the selection visuals from
+  // the DOM before snapshotting. Just nulling state.selectedId
+  // wasn't enough: the dashed `.layer-outline` and resize handles
+  // attached by the last selection were still children of the
+  // selected stage element and rasterised into the export. User
+  // reported the indigo rectangle + dots appearing in their
+  // exported PNG (2026-05-28). updateCanvasSelection() removes
+  // every .handle / .crop-handle / .crop-overlay / .layer-outline
+  // and (because state.selectedId is now null) attaches nothing.
+  updateCanvasSelection();
+  // Force layout to settle before snapshot.
+  await new Promise(r => requestAnimationFrame(r));
+
+  try {
+    return await fn(canvas);
+  } finally {
+    state.selectedId = wasSelected;
+    state.cropMode = wasCropMode;
+    state.cropTargetId = wasCropTarget;
+    state.zoom = origZoom;
+    state.fitToWindow = origFit;
+    renderCanvas();
+  }
+}
+
+// Stage 18.6 — unified snapshot helper.
+//
+// htmlToImage.toCanvas() returns a real <canvas> (same as html2canvas
+// but rendered via SVG foreignObject — the browser does the actual
+// rasterization, so what's on screen is what hits the canvas, no
+// hand-rolled transform interpretation involved).
+//
+// pixelRatio:1 keeps the output at canvas-W × canvas-H (1600×1200
+// nominal). Bumping to 2 would double-resolution but inflate files;
+// for Dribbble shots 1× is already crisp at the standard 1600 width.
+//
+// cacheBust:true appends a ?_t= query to every fetched resource so a
+// previously-loaded image in the browser cache that's now stale (from
+// a fresh upload) doesn't bake into the export.
+async function snapshotCanvasElement(canvas) {
+  return await htmlToImage.toCanvas(canvas, {
+    width: state.canvas.width,
+    height: state.canvas.height,
+    pixelRatio: 1,
+    cacheBust: true,
+    backgroundColor: null,
+    // skipFonts=false lets it pull web fonts into the SVG so text
+    // renders the same as on screen. canvasWidth/Height pin the
+    // output to true canvas dims regardless of the element's
+    // bounding rect (which can fluctuate during the export wrapper's
+    // zoom-reset).
+    canvasWidth: state.canvas.width,
+    canvasHeight: state.canvas.height,
+  });
+}
+
+// ─── PNG ────────────────────────────────────────────────────────────
+document.getElementById('exportBtn').addEventListener('click', async () => {
+  const btn = document.getElementById('exportBtn');
+  const orig = btn.textContent;
+  btn.textContent = '⏳ Rendering…'; btn.disabled = true;
+  try {
+    await withFullSizeCanvas(async (canvas) => {
+      const result = await snapshotCanvasElement(canvas);
+      const link = document.createElement('a');
+      link.download = `mockup-${state.canvas.width}x${state.canvas.height}-${Date.now()}.png`;
+      link.href = result.toDataURL('image/png');
+      link.click();
+    });
+    btn.textContent = '✓ Exported';
+  } catch (e) {
+    console.error('PNG export failed:', e);
+    alert('PNG export failed:\n' + (e && e.message ? e.message : e));
+    btn.textContent = 'Try again';
+  } finally {
+    setTimeout(() => { btn.textContent = orig; btn.disabled = false; }, 1400);
+  }
+});
+
+// ─── WebM video ─────────────────────────────────────────────────────
+//
+// Same snapshot pipeline as PNG, but instead of one frame we capture
+// VIDEO_FRAMES of them, blitting each into an off-screen <canvas>
+// whose captureStream() feeds a MediaRecorder. The off-screen canvas
+// produces a 5-second WebM clip (100 frames @ 20fps) that captures
+// any animated layers (videos looping, etc.) over the static
+// composition.
+//
+// htmlToImage is still slow per-frame (foreignObject serialization
+// dominates), so recorded duration ≠ wall-clock time. We pace
+// playback by VIDEO_FPS so the output is always 5 real seconds.
+//
+const VIDEO_FRAMES = 100;       // 100 frames @ 20fps = 5 seconds
+const VIDEO_FPS = 20;
+document.getElementById('exportVideoBtn').addEventListener('click', async () => {
+  const btn = document.getElementById('exportVideoBtn');
+  const orig = btn.textContent;
+  btn.disabled = true;
+
+  // MediaRecorder support check
+  if (typeof MediaRecorder === 'undefined' || !HTMLCanvasElement.prototype.captureStream) {
+    alert('Video export needs MediaRecorder + canvas.captureStream — not supported in this browser.');
+    btn.disabled = false; return;
+  }
+  // Pick the best supported WebM codec
+  const mimeCandidates = [
+    'video/webm;codecs=vp9',
+    'video/webm;codecs=vp8',
+    'video/webm',
+  ];
+  const mime = mimeCandidates.find(m => MediaRecorder.isTypeSupported(m));
+  if (!mime) {
+    alert('No WebM codec available in this browser.');
+    btn.disabled = false; return;
+  }
+
+  try {
+    await withFullSizeCanvas(async (canvas) => {
+      // Off-screen canvas at true resolution.
+      const off = document.createElement('canvas');
+      off.width = state.canvas.width;
+      off.height = state.canvas.height;
+      const ctx = off.getContext('2d');
+
+      const stream = off.captureStream(VIDEO_FPS);
+      const chunks = [];
+      const recorder = new MediaRecorder(stream, { mimeType: mime });
+      recorder.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
+      const stopped = new Promise(r => { recorder.onstop = r; });
+      recorder.start();
+
+      for (let i = 0; i < VIDEO_FRAMES; i++) {
+        btn.textContent = `🎬 ${i + 1}/${VIDEO_FRAMES}…`;
+        const snap = await snapshotCanvasElement(canvas);
+        ctx.drawImage(snap, 0, 0);
+        // Wait one frame interval so the recorder picks up this paint
+        // as a distinct frame (without this it can deduplicate fast
+        // successive draws as a single frame).
+        await new Promise(r => setTimeout(r, 1000 / VIDEO_FPS));
+      }
+
+      recorder.stop();
+      await stopped;
+      const blob = new Blob(chunks, { type: mime });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.download = `mockup-${state.canvas.width}x${state.canvas.height}-${Date.now()}.webm`;
+      link.href = url;
+      link.click();
+      // Free the object URL after a tick so the click finishes first.
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+    });
+    btn.textContent = '✓ Exported';
+  } catch (e) {
+    console.error('Video export failed:', e);
+    alert('Video export failed:\n' + (e && e.message ? e.message : e));
+    btn.textContent = 'Try again';
+  } finally {
+    setTimeout(() => { btn.textContent = orig; btn.disabled = false; }, 1400);
+  }
+});
+
+//
+// Stage 18.8 — click-away to deselect. Mousedown anywhere inside the
+// viewport that isn't a layer-stage (or one of its children) clears
+// the selection. BG layer has pointer-events:none so clicks "through"
+// it land here. Also closes the side-panel selected view.
+//
+['canvasViewport', 'canvasOuter', 'canvas'].forEach(id => {
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.addEventListener('mousedown', e => {
+    // Bail if the click landed on (or inside) a non-bg layer stage,
+    // a handle, or a button — those have their own handlers.
+    if (e.target.closest('.layer-stage:not(.bg-stage)')) return;
+    if (e.target.closest('.handle, button, input, select, a')) return;
+    if (!state.selectedId) return;
+    state.selectedId = null;
+    renderLayerList();
+    renderLayerControls();
+    updateCanvasSelection();
+  });
+});
+
+//
+// ─── Boot ────────────────────────────────────────────────────────────
+//
+renderAll();
+loadImages();
+// First fit after layout settles
+requestAnimationFrame(() => { state.zoom = fitZoom(); renderCanvas(); });
+</script>
+</body>
+</html>

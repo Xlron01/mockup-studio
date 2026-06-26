@@ -1490,46 +1490,21 @@ input[type="range"]:focus::-webkit-slider-thumb {
 // so the user can swap backgrounds (gradient ⇄ image) without affecting
 // the rest of the composition.
 //
-const state = {
-  canvas: { width: 1600, height: 1200 },
-  bgGradient: null,    // CSS background string when type is gradient
-  bgLayer: null,       // { image, x, y, width, height, rotate, scale } when image
-  layers: [],          // [{id, frame, image, x, y, width, height, rotate, scale, z, locked, radius, shadow, style, crop}]
-  selectedId: null,    // 'BG' for bgLayer, or 'L<n>' for a regular layer
-  availableImages: [],
-  zoom: 0.4,           // user-controlled, default fits most screens
-  fitToWindow: true,   // when true, zoom auto-recalculates on resize
+const state = window.state;
 
-  // ─── Stage 19c — Canvas BG Effects ─────────────────────────────
-  // Noise overlay 0-100% (SVG turbulence pattern, opacity = noise/100).
-  // Blur 0-40px applies CSS filter:blur() to bg layer / bg image only
-  // (gradients have no detail to blur). backdrop-filter intentionally
-  // avoided — html-to-image can't capture it for export.
-  bgNoise: 0,
-  bgBlur: 0,
-
-  // ─── Stage 19d — Shadow Scene overlays ─────────────────────────
-  // Canvas-wide soft-shadow textures. 'underlay' sits between bg and
-  // layers (behind your shots), 'overlay' on top (atmospheric tint).
-  shadowScene: 'none',                // 'none' | 'shadow' | 'shapes'
-  shadowScenePosition: 'underlay',    // 'underlay' | 'overlay'
-  shadowSceneStrength: 50,            // 0-100
-
-  // ─── Stage 19e — VFX preset ────────────────────────────────────
-  // Single canvas-wide visual effect overlay.
-  vfx: 'none',                        // 'none' | 'vignette' | 'grain' | 'chromatic' | 'tilt_shift'
-
-  // ─── Stage 19i — On-canvas crop mode ───────────────────────────
-  // When cropMode=true and cropTargetId points at a layer, that
-  // layer shows amber crop handles instead of resize handles.
-  // Toggle via the ✂ button in the quick-actions row, or Esc.
-  cropMode: false,
-  cropTargetId: null,
-  // Stage 19k — pre-bake snapshot, captured on enterCropMode and
-  // used by exitCropMode({commit:false}) to restore on Cancel.
-  // Holds {x, y, width, height, crop, imageBox}.
-  cropSnapshot: null,
-};
+// Ensure per-frame properties exist (backward compat with legacy code)
+if (state && state.frames && state.frames.length > 0) {
+  const f = state.frames[0];
+  if (f.bgGradient === undefined) f.bgGradient = null;
+  if (f.bgLayer === undefined)    f.bgLayer = null;
+  if (f.bgNoise === undefined)    f.bgNoise = 0;
+  if (f.bgBlur === undefined)     f.bgBlur = 0;
+  if (f.shadowScene === undefined)              f.shadowScene = 'none';
+  if (f.shadowScenePosition === undefined)      f.shadowScenePosition = 'underlay';
+  if (f.shadowSceneStrength === undefined)      f.shadowSceneStrength = 50;
+  if (f.vfx === undefined)        f.vfx = 'none';
+  if (f.clipContent === undefined) f.clipContent = true;
+}
 
 let nextId = 1;
 const newId = () => `L${nextId++}`;
