@@ -105,6 +105,26 @@ import {
   hideContextMenu,
   initContextMenu,
 } from './ui/context-menu.js';
+import { _enterTextEdit, _exitTextEdit } from './ui/text-layer.js';
+import {
+  startDrag,
+  attachResizeHandles,
+  enterCropMode,
+  exitCropMode,
+  attachCropHandles,
+  bakeCrop,
+  updateSelectedLayerStage,
+  updateCanvasSelection,
+  computeSnap,
+} from './transform.js';
+import {
+  _api,
+  loadDraftIndex,
+  loadDraftById,
+  saveCurrentAsDraft,
+  createFolder,
+} from './drafts.js';
+import { loadImages, loadFonts } from './assets.js';
 
 // Bridge: expose all module exports as globals for the legacy non-module <script>.
 // The legacy script has `defer` so it runs AFTER this module (both deferred,
@@ -193,4 +213,22 @@ Object.assign(window, {
   _textLayerHTML,
   _shapeLayerHTML,
   frameHTML,
+  startDrag,
+  attachResizeHandles,
+  enterCropMode,
+  exitCropMode,
+  attachCropHandles,
+  bakeCrop,
+  updateSelectedLayerStage,
+  updateCanvasSelection,
+  computeSnap,
+  _enterTextEdit,
+  _exitTextEdit,
+  _api,
+  loadDraftIndex,
+  loadDraftById,
+  saveCurrentAsDraft,
+  createFolder,
+  loadImages,
+  loadFonts,
 });

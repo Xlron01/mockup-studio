@@ -15,13 +15,8 @@
 import { state } from './state.js';
 import {
   GRADIENTS,
-  SHADOW_PRESETS,
-  STYLE_PRESETS,
-  SNAP_THRESHOLD,
   ZOOM_MIN,
   ZOOM_MAX,
-  FRAME_PADDING,
-  MIN_LAYER_SIZE,
 } from './constants.js';
 
 // ─── composeTransform — canonical CSS transform string ──────────────────────

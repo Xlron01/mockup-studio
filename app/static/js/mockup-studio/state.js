@@ -47,4 +47,32 @@ export const state = {
   // Undo/Redo & Clipboard
   history: { past: [], future: [] },
   clipboard: null,
-};
+  };
+
+import { currentFrame } from './frames.js';
+
+// ⚠️ TEMPORARY COMPATIBILITY SHIM — يُحذف بعد Step 9D
+// الهدف: legacy script (v1 shape) يقرأ/يكتب على نفس v2 singleton مباشرة
+Object.defineProperty(state, 'canvas', {
+  get() {
+    const f = currentFrame();
+    if (!f) return { width: 1600, height: 1200 };
+    return new Proxy(f, {
+      get(t, p) { return (p === 'width' || p === 'height') ? t[p] : undefined; },
+      set(t, p, v) { if (p === 'width' || p === 'height') t[p] = v; return true; }
+    });
+  },
+  set(val) {
+    const f = currentFrame();
+    if (f && val) { f.width = val.width; f.height = val.height; }
+  }
+});
+
+['bgGradient', 'bgLayer', 'bgNoise', 'bgBlur',
+ 'shadowScene', 'shadowScenePosition', 'shadowSceneStrength', 'vfx']
+  .forEach(prop => {
+    Object.defineProperty(state, prop, {
+      get() { const f = currentFrame(); return f ? f[prop] : null; },
+      set(v) { const f = currentFrame(); if (f) f[prop] = v; }
+    });
+  });

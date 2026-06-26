@@ -16,12 +16,11 @@
 //   - isLayerLocked (layers)
 //   - saveHistorySnapshot (history)
 //   - currentFrame (frames)
+//   - startDrag, attachResizeHandles (transform)
 //
 // Window bridges (temporary — will become proper imports in later steps):
 //   - window.newId           — ID generator (legacy)
 //   - window._enterTextEdit  — text editing (→ ui/text-layer.js in Step 9C)
-//   - window.attachResizeHandles — resize handles (→ transform.js in Step 9B)
-//   - window.startDrag       — drag/move logic (→ transform.js in Step 9B)
 //   - window.deleteLayer     — layer deletion (legacy bridge)
 //   - window.renderAll       — full re-render orchestrator
 //
@@ -29,12 +28,13 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 import { state } from './state.js';
-import { composeTransform, mediaTag, syncInputs } from './render.js';
+import { composeTransform, mediaTag } from './render.js';
 import { SHADOW_PRESETS, STYLE_PRESETS } from './constants.js';
 import { getLayerBounds, selectLayer } from './selection.js';
 import { isLayerLocked } from './layers.js';
 import { saveHistorySnapshot } from './history.js';
 import { currentFrame } from './frames.js';
+import { startDrag, attachResizeHandles } from './transform.js';
 
 // ─── _textLayerHTML — inline text layer markup ──────────────────────────────
 
@@ -309,7 +309,6 @@ export function renderLayerEl(layer, isBg) {
   if (isBg) return stage;
 
   // Mousedown → select + start drag in one gesture.
-  // Drag logic is DELEGATED to window.startDrag (→ transform.js in Step 9B).
   stage.addEventListener('mousedown', e => {
     if (e.button !== 0) return;
     if (e.target.classList.contains('handle')) return;
@@ -317,19 +316,11 @@ export function renderLayerEl(layer, isBg) {
     if (state.cropMode && state.cropTargetId === layer.id) return;
     selectLayer(layer.id);
     if (isLayerLocked(layer.id)) return;
-
-    // Delegate drag to window.startDrag(layer, stage, e)
-    // Bridge: legacy script defines this; Step 9B moves it to transform.js
-    if (typeof window.startDrag === 'function') {
-      window.startDrag(layer, stage, e);
-    }
+    startDrag(layer, stage, e);
   });
 
   if (sel && !isLayerLocked(layer.id)) {
-    // Delegate resize handles to window.attachResizeHandles (→ transform.js Step 9B)
-    if (typeof window.attachResizeHandles === 'function') {
-      window.attachResizeHandles(stage, layer);
-    }
+    attachResizeHandles(stage, layer);
   }
   return stage;
 }

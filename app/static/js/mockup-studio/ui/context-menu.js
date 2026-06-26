@@ -8,36 +8,22 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 import { state } from '../state.js';
-import { showPopup, hidePopup, closeAllPopups } from './popups.js';
+import { showPopup, hidePopup } from './popups.js';
 import { selectLayer } from '../selection.js';
 import { saveHistorySnapshot } from '../history.js';
 import {
   createGroupFromSelection,
   ungroupLayer,
   frameSelection,
-  addLayer,
   deleteLayer,
   duplicateLayer,
   bringToFront,
   sendToBack,
   moveLayerZ,
-  moveLayerToFront,
-  moveLayerToBack,
-  selectedLayerObj,
-  isLayerLocked,
-  centerLayer,
-  _autoName,
   renameLayer,
   toggleLayerLock,
   toggleLayerVisibility,
 } from '../layers.js';
-import {
-  currentFrame,
-  setGradientBg,
-  setImageBg,
-  autoUpgradeState,
-  cleanupGroupsOnLoad,
-} from '../frames.js';
 
 let _ctxLayerId = null;
 let _ctxType = 'layer';
@@ -45,8 +31,8 @@ let _ctxType = 'layer';
 export function showContextMenu(e, layerId, type) {
   _ctxLayerId = layerId;
   _ctxType = type || 'layer';
-  // Bridge: selectLayer is in selection.js
-  window.selectLayer(type === 'frame' ? null : layerId);
+      // selectLayer is in selection.js
+      selectLayer(type === 'frame' ? null : layerId);
 
   // Position snapshot before any DOM mutation
   const mx = e.clientX, my = e.clientY;
@@ -140,7 +126,7 @@ export function initContextMenu() {
             break;
           }
           case 'duplicate': {
-            window.saveHistorySnapshot();
+            saveHistorySnapshot();
             const newFrame = JSON.parse(JSON.stringify(frame));
             newFrame.id = window.newId();
             newFrame.name = frame.name + ' copy';
@@ -161,7 +147,7 @@ export function initContextMenu() {
           }
           case 'delete': {
             if (state.frames.length <= 1) return;
-            window.saveHistorySnapshot();
+            saveHistorySnapshot();
             state.layers = state.layers.filter(l => l.frameId !== frame.id);
             state.frames = state.frames.filter(f => f.id !== frame.id);
             if (state.selectedFrameId === frame.id) state.selectedFrameId = state.frames[0]?.id || null;
@@ -176,43 +162,43 @@ export function initContextMenu() {
       if (!id && id !== 'BG') return;
       switch (action) {
         case 'group':
-          window.createGroupFromSelection();
+          createGroupFromSelection();
           break;
         case 'ungroup': {
           const layer = state.layers.find(l => l.id === id);
-          if (layer && layer.isGroup) window.ungroupLayer(id);
+          if (layer && layer.isGroup) ungroupLayer(id);
           break;
         }
         case 'frameSelection':
-          window.frameSelection();
+          frameSelection();
           break;
         case 'bringFront':
-          window.bringToFront(id);
+          bringToFront(id);
           break;
         case 'bringForward':
-          window.moveLayerZ(id, 'up');
+          moveLayerZ(id, 'up');
           break;
         case 'sendBack':
-          window.sendToBack(id);
+          sendToBack(id);
           break;
         case 'sendBackward':
-          window.moveLayerZ(id, 'down');
+          moveLayerZ(id, 'down');
           break;
         case 'rename':
-          window.renameLayer(id);
+          renameLayer(id);
           break;
         case 'duplicate':
-          window.duplicateLayer(id);
+          duplicateLayer(id);
           break;
         case 'delete':
-          window.saveHistorySnapshot();
-          window.deleteLayer(id);
+          saveHistorySnapshot();
+          deleteLayer(id);
           break;
         case 'lock':
-          window.toggleLayerLock(id);
+          toggleLayerLock(id);
           break;
         case 'hide':
-          window.toggleLayerVisibility(id);
+          toggleLayerVisibility(id);
           break;
       }
     });

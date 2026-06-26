@@ -13,7 +13,6 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 import { state } from './state.js';
-import { clearSelection } from './selection.js';
 import { saveHistorySnapshot } from './history.js';
 
 // ─── currentFrame() ───────────────────────────────────────────────────────────
