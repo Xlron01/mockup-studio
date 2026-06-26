@@ -82,8 +82,6 @@ import {
   isVideoSrc,
   mediaTag,
   syncInputs,
-  renderGradientGrid,
-  renderBgImagePicker,
   renderAll,
 } from './render.js';
 import {
@@ -120,7 +118,7 @@ import {
 import { _esc } from './utils.js';
 import { _serializeCanvasState, _applyCanvasState, _syncCanvasFxInputs } from './state-io.js';
 import { _noiseDataUrl, _sceneDataUrl, _applyVfxStyle } from './canvas-fx.js';
-import { GRADIENTS, _updateMatchBgResButton, renderGradientGrid, _resizeLayerToMedia, _buildPickerThumb, renderBgImagePicker, renderLayerControls, _wireCanvasFxControls } from './ui/panel.js';
+import { _updateMatchBgResButton, renderGradientGrid, _resizeLayerToMedia, _buildPickerThumb, renderBgImagePicker, renderLayerControls, _wireCanvasFxControls } from './ui/panel.js';
 import { renderCanvas, renderLayerList } from './render-canvas.js';
 import { _captureThumbnail, withFullSizeCanvas, snapshotCanvasElement } from './canvas-utils.js';
 import {
@@ -211,8 +209,6 @@ Object.assign(window, {
   isVideoSrc,
   mediaTag,
   syncInputs,
-  renderGradientGrid,
-  renderBgImagePicker,
   renderAll,
   renderLayerEl,
   applyLayerVisuals,
@@ -244,7 +240,6 @@ Object.assign(window, {
   _noiseDataUrl,
   _sceneDataUrl,
   _applyVfxStyle,
-  GRADIENTS,
   _updateMatchBgResButton,
   renderGradientGrid,
   _resizeLayerToMedia,

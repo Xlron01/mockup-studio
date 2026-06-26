@@ -26,22 +26,8 @@
 
 import { state } from '../state.js';
 import { currentFrame, selectedLayerObj } from '../frames.js';
+import { GRADIENTS } from '../constants.js';
 import { _esc } from '../utils.js';
-
-export const GRADIENTS = [
-  { name: 'Noir',   value: 'linear-gradient(135deg, #1a1a2e 0%, #16213e 50%, #0f3460 100%)' },
-  { name: 'Cyber',  value: 'linear-gradient(135deg, #2d1b4e 0%, #6b1d8a 50%, #1a0033 100%)' },
-  { name: 'Sunset', value: 'linear-gradient(135deg, #ff6b6b 0%, #ee5a52 30%, #ff8e3c 70%, #ffc371 100%)' },
-  { name: 'Ocean',  value: 'linear-gradient(135deg, #0093e9 0%, #80d0c7 100%)' },
-  { name: 'MeshA',  value: 'radial-gradient(circle at 20% 20%, #ff006e 0%, transparent 50%), radial-gradient(circle at 80% 80%, #3a86ff 0%, transparent 50%), radial-gradient(circle at 50% 50%, #8338ec 0%, transparent 50%), #0a0a1a' },
-  { name: 'MeshB',  value: 'radial-gradient(circle at 30% 30%, #f72585 0%, transparent 60%), radial-gradient(circle at 70% 70%, #4cc9f0 0%, transparent 60%), #1a0033' },
-  { name: 'Wine',   value: 'linear-gradient(135deg, #2c0a14 0%, #4a0d1e 50%, #6f1430 100%)' },
-  { name: 'Forest', value: 'linear-gradient(135deg, #0f2027 0%, #203a43 50%, #2c5364 100%)' },
-  { name: 'Bone',   value: '#ede5d3' },
-  { name: 'Coal',   value: '#0a0a0c' },
-  { name: 'Cream',  value: '#f5e9d3' },
-  { name: 'Dawn',   value: 'linear-gradient(135deg, #fceabb 0%, #f8b500 100%)' },
-];
 
 // ─── _updateMatchBgResButton ───────────────────────────────────────────────
 export function _updateMatchBgResButton() {

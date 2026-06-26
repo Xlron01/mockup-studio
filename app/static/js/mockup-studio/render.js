@@ -121,80 +121,13 @@ export function syncInputs(layer) {
   });
 }
 
-// ─── renderGradientGrid — build gradient swatches (lazy, dirty-flag) ───────
-
-let _gradientGridBuilt = false;
-
-export function renderGradientGrid() {
-  const grid = document.getElementById('gradientGrid');
-  if (!grid) return;
-  if (!_gradientGridBuilt) {
-    grid.innerHTML = '';
-    GRADIENTS.forEach(bg => {
-      const sw = document.createElement('div');
-      sw.className = 'bg-swatch';
-      sw.style.background = bg.value;
-      sw.dataset.name = bg.name;
-      sw.dataset.value = bg.value;
-      sw.onclick = () => window.setGradientBg(bg.value);
-      grid.appendChild(sw);
-    });
-    _gradientGridBuilt = true;
-  }
-  grid.querySelectorAll('.bg-swatch').forEach(sw => {
-    sw.classList.toggle('active', window.currentFrame().bgGradient === sw.dataset.value && !window.currentFrame().bgLayer);
-  });
-}
-
-// ─── renderBgImagePicker — build image picker (lazy, dirty-flag) ───────────
-
-let _bgImagePickerBuilt = false;
-let _bgImagePickerCount = 0;
-
-export function _buildPickerThumb(media, onClick, isActive) {
-  const t = document.createElement('div');
-  t.className = 'pick-thumb' + (isActive ? ' active' : '') + (media.type === 'video' ? ' is-video' : '');
-  t.title = media.name + (media.type === 'video' ? ' (video)' : '');
-  if (media.type === 'video') {
-    t.innerHTML = `<video src="${media.url}" muted preload="metadata"></video>`;
-  } else {
-    t.style.backgroundImage = `url("${media.url}")`;
-  }
-  t.onclick = onClick;
-  return t;
-}
-
-export function renderBgImagePicker() {
-  const picker = document.getElementById('bgImagePicker');
-  if (!picker) return;
-  if (!_bgImagePickerBuilt || _bgImagePickerCount !== state.availableImages.length) {
-    picker.innerHTML = '';
-    if (!state.availableImages.length) {
-      picker.innerHTML = '<div class="pick-loading">drop images/videos into ControlRoom/images/</div>';
-      _bgImagePickerBuilt = true;
-      _bgImagePickerCount = 0;
-      return;
-    }
-    state.availableImages.forEach(media => {
-      const thumb = _buildPickerThumb(media, () => window.setImageBg(media.url), false);
-      thumb.dataset.imageUrl = media.url;
-      picker.appendChild(thumb);
-    });
-    _bgImagePickerBuilt = true;
-    _bgImagePickerCount = state.availableImages.length;
-  }
-  picker.querySelectorAll('.pick-thumb').forEach(thumb => {
-    const isActive = window.currentFrame().bgLayer && window.currentFrame().bgLayer.image === thumb.dataset.imageUrl;
-    thumb.classList.toggle('active', isActive);
-  });
-}
 
 // ─── renderAll — orchestrator (calls heavy render functions via window.*) ──
 
 export function renderAll() {
   renderCanvas();
   window.renderLayerList();
-  renderGradientGrid();
-  renderBgImagePicker();
+  window.renderGradientGrid();
+  window.renderBgImagePicker();
   window.renderLayerControls();
 }
