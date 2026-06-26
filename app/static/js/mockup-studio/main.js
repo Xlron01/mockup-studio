@@ -121,6 +121,8 @@ import { _esc } from './utils.js';
 import { _serializeCanvasState, _applyCanvasState, _syncCanvasFxInputs } from './state-io.js';
 import { _noiseDataUrl, _sceneDataUrl, _applyVfxStyle } from './canvas-fx.js';
 import { GRADIENTS, _updateMatchBgResButton, renderGradientGrid, _resizeLayerToMedia, _buildPickerThumb, renderBgImagePicker, renderLayerControls, _wireCanvasFxControls } from './ui/panel.js';
+import { renderCanvas, renderLayerList } from './render-canvas.js';
+import { _captureThumbnail, withFullSizeCanvas, snapshotCanvasElement } from './canvas-utils.js';
 import {
   _api,
   loadDraftIndex,
@@ -250,4 +252,9 @@ Object.assign(window, {
   renderBgImagePicker,
   renderLayerControls,
   _wireCanvasFxControls,
+  renderCanvas,
+  renderLayerList,
+  _captureThumbnail,
+  withFullSizeCanvas,
+  snapshotCanvasElement,
 });

@@ -1,18 +1,18 @@
 // ─────────────────────────────────────────────────────────────────────────────
 // Mockup Studio — Render Helpers
 //
-// Pure-ish helper functions used by the render pipeline. The heavy render
-// functions (renderCanvas, renderLayerList, renderLayerControls, renderLayerEl)
-// remain in the legacy <script> for now — they are too deeply interconnected
-// with DOM event wiring and inline closures to move cleanly in one step.
+// Pure-ish helper functions used by the render pipeline.
+// Heavy render functions (renderCanvas, renderLayerList) are in
+// render-canvas.js; renderLayerControls is in ui/panel.js.
 //
-// This module extracts the self-contained helpers that other modules
+// This module extracts self-contained helpers that other modules
 // might also need, reducing the window.* bridge surface.
 //
 // Extraction step 8 (partial) of the modular refactor.
 // ─────────────────────────────────────────────────────────────────────────────
 
 import { state } from './state.js';
+import { renderCanvas } from './render-canvas.js';
 import {
   GRADIENTS,
   ZOOM_MIN,
@@ -45,7 +45,7 @@ export function setZoom(z, keepFit = false) {
   state.zoom = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, z));
   state.viewport.zoom = state.zoom;
   state.fitToWindow = keepFit;
-  window.renderCanvas();
+  renderCanvas();
 }
 
 // ─── updateZoomTransform — lightweight zoom CSS update (no DOM rebuild) ─────
@@ -192,7 +192,7 @@ export function renderBgImagePicker() {
 // ─── renderAll — orchestrator (calls heavy render functions via window.*) ──
 
 export function renderAll() {
-  window.renderCanvas();
+  renderCanvas();
   window.renderLayerList();
   renderGradientGrid();
   renderBgImagePicker();
