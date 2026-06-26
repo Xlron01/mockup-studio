@@ -31,9 +31,10 @@ def test_studio_page_renders(client):
     assert r.status_code == 200
     body = r.data.decode("utf-8")
     assert "Mockup Studio" in body
-    # The two API endpoints the front-end calls must be present in the
-    # rendered JS — guards against a refactor accidentally renaming them.
-    assert "/mockup-studio/api/images" in body
+    # The API endpoints the front-end calls must be present in the
+    # JS modules — guards against a refactor accidentally renaming them.
+    assets_js = client.get("/static/js/mockup-studio/assets.js").data.decode("utf-8")
+    assert "/mockup-studio/api/images" in assets_js
 
 
 def test_api_images_returns_json_list(client):

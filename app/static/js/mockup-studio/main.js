@@ -117,6 +117,9 @@ import {
   updateCanvasSelection,
   computeSnap,
 } from './transform.js';
+import { _esc } from './utils.js';
+import { _serializeCanvasState, _applyCanvasState, _syncCanvasFxInputs } from './state-io.js';
+import { _noiseDataUrl, _sceneDataUrl, _applyVfxStyle } from './canvas-fx.js';
 import {
   _api,
   loadDraftIndex,
@@ -231,4 +234,11 @@ Object.assign(window, {
   createFolder,
   loadImages,
   loadFonts,
+  _esc,
+  _serializeCanvasState,
+  _applyCanvasState,
+  _syncCanvasFxInputs,
+  _noiseDataUrl,
+  _sceneDataUrl,
+  _applyVfxStyle,
 });
