@@ -13,7 +13,7 @@
 // Extraction step 3a of the modular refactor.
 // ─────────────────────────────────────────────────────────────────────────────
 
-import { state } from '../state.js';
+import { state } from './state.js';
 
 export async function _captureThumbnail() {
   try {

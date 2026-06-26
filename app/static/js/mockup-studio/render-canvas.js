@@ -17,7 +17,7 @@
 // Extraction step 3b of the modular refactor.
 // ─────────────────────────────────────────────────────────────────────────────
 
-import { state } from '../state.js';
+import { state } from './state.js';
 
 export function renderCanvas() {
   const canvas = document.getElementById('canvas');
