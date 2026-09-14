@@ -37,7 +37,7 @@ $RECYCLE.BIN/
 *.key
 
 # Database files (default location)
-data/
+data/*
 !data/.gitkeep
 *.db
 *.db-journal
