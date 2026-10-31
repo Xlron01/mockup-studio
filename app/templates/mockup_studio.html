@@ -1,1933 +1,1409 @@
 <!DOCTYPE html>
 <html lang="en">
-
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Mockup Studio · ControlRoom</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link
-    href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@300;400;500;600;700&family=Geist+Mono:wght@400;500&display=swap"
-    rel="stylesheet">
-  <!--
-  Stage 18.6 — export engine swap.
-  html-to-image uses SVG foreignObject to render the DOM, which means
-  the browser itself does the rasterization. CSS transforms, video
-  elements, box-shadow, border-radius all render exactly as they
-  appear on screen. html2canvas (the previous engine) manually
-  re-implements rendering and mis-handled nested transforms — the
-  user saw distorted/overlapping layers in the exported PNG.
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Mockup Studio · ControlRoom</title>
+<meta name="description" content="Mockup Studio — design, compose and export beautiful product mockups directly in the browser.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Inter+Mono:wght@400;500&display=swap" rel="stylesheet">
+<!--
+  Export engine: html-to-image (SVG foreignObject rasterisation) + html2canvas fallback.
+  html-to-image handles CSS transforms, video, border-radius, box-shadow correctly.
 -->
-  <script src="https://cdn.jsdelivr.net/npm/html-to-image@1.11.13/dist/html-to-image.min.js"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
-  <!--
-  Stage 18.10 — moveable.js removed. The library + my integration
-  + the parent transform:scale + my translate3d positioning created
-  more friction than it solved (layers jumping mid-drag). Falling
-  back to the simplest possible custom drag handler (Stage 18.7
-  baseline) — no perf hacks, just composed transform + RAF.
--->
+<script src="https://cdn.jsdelivr.net/npm/html-to-image@1.11.13/dist/html-to-image.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
 
-  <style>
-    /*
- * Stage 19l — Brand redesign. Replaces the generic
- * dark-with-amber-accent look ("ai-generated" per user) with a
- * coherent design system inspired by Linear / Framer / Raycast:
- *  - cool neutral surfaces with subtle warm undertone
- *  - one strategic brand colour (refined indigo) used for active
- *    states, CTAs, focus rings and the selection outline
- *  - real type scale, motion tokens, radius scale, spacing scale
- *
- * Old variable names (--bg-primary, --accent, etc.) are kept as
- * aliases so the rest of the template / JS keeps working without
- * a sweeping rename. They now point at the new tokens.
+<style>
+/*
+ * Apple design system — adapted for a creative-tool UI.
+ * Dark surfaces match Apple's product tiles; single accent = Action Blue.
+ * SF Pro via system-ui on macOS/iOS; Inter as open fallback.
  */
-    :root {
-      /* ─── Surfaces (z-stack, lowest → highest) ────────────── */
-      --canvas: #08090c;
-      --surface-0: #0e0f13;
-      /* sidebar background */
-      --surface-1: #15161b;
-      /* card / section background */
-      --surface-2: #1c1d23;
-      /* control / input background */
-      --surface-3: #25262e;
-      /* hover */
-      --surface-4: #2e2f38;
-      /* active / pressed */
-
-      /* ─── Lines ───────────────────────────────────────────── */
-      --line: rgba(255, 255, 255, 0.055);
-      --line-strong: rgba(255, 255, 255, 0.115);
-
-      /* ─── Ink ─────────────────────────────────────────────── */
-      --ink-1: #f6f6f8;
-      /* primary */
-      --ink-2: #9b9eaa;
-      /* secondary */
-      --ink-3: #61636d;
-      /* tertiary */
-      --ink-4: #3d3f47;
-      /* faint hint */
-
-      /* ─── Brand (refined indigo) ──────────────────────────── */
-      --accent: #7c6cff;
-      --accent-strong: #9886ff;
-      --accent-deep: #5e4cf0;
-      --accent-glow: rgba(124, 108, 255, 0.22);
-      --accent-edge: rgba(124, 108, 255, 0.45);
-      --accent-soft: rgba(124, 108, 255, 0.10);
-
-      /* ─── Semantic ────────────────────────────────────────── */
-      --danger: #ff5a52;
-      --success: #4ed68b;
-      --warning: #ffb84a;
-
-      /* ─── Radii ───────────────────────────────────────────── */
-      --r-sm: 4px;
-      --r-md: 7px;
-      --r-lg: 10px;
-      --r-xl: 14px;
-
-      /* ─── Motion ──────────────────────────────────────────── */
-      --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
-      --ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
-      --t-fast: 0.12s;
-      --t-med: 0.20s;
-      --t-slow: 0.32s;
-
-      /* ─── Legacy aliases — keep old code working ──────────── */
-      --bg-primary: var(--canvas);
-      --bg-secondary: var(--surface-0);
-      --bg-tertiary: var(--surface-2);
-      --bg-quaternary: var(--surface-3);
-      --border: var(--line);
-      --border-strong: var(--line-strong);
-      --text-primary: var(--ink-1);
-      --text-secondary: var(--ink-2);
-      --text-tertiary: var(--ink-3);
-    }
-
-    * {
-      box-sizing: border-box;
-      margin: 0;
-      padding: 0;
-    }
-
-    html,
-    body {
-      height: 100%;
-      overflow: hidden;
-    }
-
-    body {
-      font-family: 'Geist', -apple-system, BlinkMacSystemFont, 'Inter', sans-serif;
-      background: var(--canvas);
-      color: var(--ink-1);
-      font-size: 13px;
-      font-feature-settings: 'cv11', 'ss01', 'ss03';
-      /* refined Geist glyphs */
-      -webkit-font-smoothing: antialiased;
-      -moz-osx-font-smoothing: grayscale;
-      letter-spacing: -0.005em;
-    }
-
-    button {
-      font-family: inherit;
-    }
-
-    ::selection {
-      background: var(--accent-edge);
-      color: var(--ink-1);
-    }
-
-    .app {
-      display: grid;
-      grid-template-columns: 280px 1fr 270px;
-      height: 100vh;
-      position: relative;
-    }
-
-    /* ─── Sidebars ──────────────────────────────────────────────── */
-
-    .sidebar {
-      background: var(--surface-0);
-      overflow-y: auto;
-      padding: 20px 18px;
-    }
-
-    .sidebar-left {
-      border-right: 1px solid var(--line);
-    }
-
-    .sidebar-right {
-      border-left: 1px solid var(--line);
-    }
-
-    .sidebar::-webkit-scrollbar {
-      width: 8px;
-    }
-
-    .sidebar::-webkit-scrollbar-track {
-      background: transparent;
-    }
-
-    .sidebar::-webkit-scrollbar-thumb {
-      background: var(--surface-3);
-      border-radius: 4px;
-      border: 2px solid var(--surface-0);
-      /* inset effect */
-    }
-
-    .sidebar::-webkit-scrollbar-thumb:hover {
-      background: var(--surface-4);
-    }
-
-    /* Stage 19l — brand block redesigned.
-   - Distinct accent mark (indigo gradient, not gold)
-   - Wordmark uses Geist at heavy weight + tight tracking
-   - Subtle "online" status dot below to feel like a real app */
-    .brand {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-      margin-bottom: 28px;
-      padding-bottom: 18px;
-      border-bottom: 1px solid var(--line);
-    }
-
-    .brand-mark {
-      width: 34px;
-      height: 34px;
-      border-radius: 9px;
-      background:
-        linear-gradient(140deg, var(--accent-strong) 0%, var(--accent-deep) 100%);
-      display: grid;
-      place-items: center;
-      font-family: 'Geist', sans-serif;
-      font-weight: 700;
-      font-size: 17px;
-      color: #fff;
-      letter-spacing: -0.02em;
-      box-shadow:
-        0 0 0 1px rgba(255, 255, 255, 0.10) inset,
-        0 6px 14px rgba(124, 108, 255, 0.30);
-    }
-
-    .brand-name {
-      font-family: 'Geist', sans-serif;
-      font-weight: 600;
-      font-size: 15px;
-      line-height: 1.1;
-      margin-bottom: 4px;
-      letter-spacing: -0.02em;
-      color: var(--ink-1);
-    }
-
-    .brand-tag {
-      font-size: 10px;
-      color: var(--ink-3);
-      letter-spacing: 0.2px;
-      font-weight: 500;
-      display: flex;
-      align-items: center;
-      gap: 5px;
-    }
-
-    .brand-tag::before {
-      content: '';
-      width: 5px;
-      height: 5px;
-      background: var(--success);
-      border-radius: 50%;
-      box-shadow: 0 0 4px var(--success);
-    }
-
-    .section {
-      margin-bottom: 22px;
-    }
-
-    /* Stage 19l — section labels: dropped the numbered prefix
-   ("01", "2b", etc. — gimmicky). Cleaner just-the-name now,
-   tight tracking, subtle dim. */
-    .section-label {
-      font-size: 10px;
-      letter-spacing: 0.6px;
-      color: var(--ink-2);
-      margin-bottom: 11px;
-      font-weight: 500;
-      text-transform: uppercase;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-    }
-
-    /* Stage 19l — section-label's <span> child is now used inline for
-   label text (e.g. "FRAME", "IMAGE"). Numbered prefixes ("01",
-   "2b" etc.) were removed from the static sidebar labels for a
-   cleaner, less-AI-looking hierarchy. */
-    .section-label>span:first-child {
-      color: inherit;
-    }
-
-    /* ─── Form controls ─────────────────────────────────────────── */
-
-    .field-row {
-      display: flex;
-      gap: 6px;
-      align-items: center;
-      margin-bottom: 6px;
-    }
-
-    /* Stage 19a — STYLE preset grid */
-    .style-grid {
-      display: grid;
-      grid-template-columns: repeat(4, 1fr);
-      gap: 6px;
-      margin-top: 4px;
-    }
-
-    .style-card {
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      gap: 4px;
-      padding: 6px 4px 8px;
-      border: 1.5px solid transparent;
-      border-radius: 8px;
-      background: var(--bg-tertiary, #1c1c20);
-      cursor: pointer;
-      font-family: inherit;
-      font-size: 9px;
-      letter-spacing: 0.4px;
-      color: var(--text-secondary, #a1a1a8);
-      transition: border-color 0.12s ease, background 0.12s ease;
-    }
-
-    .style-card:hover {
-      border-color: rgba(255, 255, 255, 0.18);
-      background: rgba(255, 255, 255, 0.04);
-    }
-
-    .style-card.active {
-      border-color: var(--accent, #d4b896);
-      color: var(--text-primary, #f5f5f7);
-    }
-
-    .style-swatch {
-      display: block;
-      width: 100%;
-      height: 32px;
-      border-radius: 6px;
-      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
-    }
-
-    .style-label {
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      max-width: 100%;
-    }
-
-    /* Stage 19a — BORDER preset 3-button row */
-    .border-row {
-      display: grid;
-      grid-template-columns: repeat(3, 1fr);
-      gap: 6px;
-      margin-bottom: 6px;
-    }
-
-    .border-card {
-      padding: 8px 6px;
-      border: 1px solid rgba(255, 255, 255, 0.1);
-      background: var(--bg-tertiary, #1c1c20);
-      color: var(--text-secondary, #a1a1a8);
-      border-radius: 6px;
-      font-family: inherit;
-      font-size: 10px;
-      letter-spacing: 0.3px;
-      cursor: pointer;
-      transition: border-color 0.12s ease, color 0.12s ease;
-    }
-
-    .border-card:hover {
-      border-color: var(--accent, #d4b896);
-      color: var(--text-primary, #f5f5f7);
-    }
-
-    /* ─── Stage 19c/d/e — FX / Scene / VFX preset rows ──────────────── */
-    /* Row of equal-flex buttons used by Bg Effects, Scene, VFX pickers.
-   Same visual language as .border-row for consistency. */
-    .fx-row {
-      display: flex;
-      gap: 6px;
-      margin-top: 4px;
-    }
-
-    .fx-card {
-      flex: 1;
-      padding: 7px 4px;
-      background: var(--bg-tertiary, #1c1c20);
-      border: 1px solid var(--border, #2a2a2f);
-      color: var(--text-secondary, #a1a1a8);
-      border-radius: 6px;
-      font-family: inherit;
-      font-size: 10px;
-      letter-spacing: 0.3px;
-      cursor: pointer;
-      transition: border-color 0.12s ease, color 0.12s ease, background 0.12s ease;
-      text-align: center;
-    }
-
-    .fx-card:hover {
-      border-color: var(--accent, #d4b896);
-      color: var(--text-primary, #f5f5f7);
-    }
-
-    .fx-card.active {
-      border-color: var(--accent, #d4b896);
-      color: var(--accent, #d4b896);
-      background: rgba(124, 108, 255, 0.10);
-    }
-
-    .fx-toggle-row {
-      display: flex;
-      gap: 6px;
-      margin-top: 6px;
-    }
-
-    .fx-toggle {
-      flex: 1;
-      padding: 5px 4px;
-      background: var(--bg-tertiary, #1c1c20);
-      border: 1px solid var(--border, #2a2a2f);
-      color: var(--text-secondary, #a1a1a8);
-      border-radius: 5px;
-      font-size: 9px;
-      letter-spacing: 0.8px;
-      text-transform: uppercase;
-      cursor: pointer;
-    }
-
-    .fx-toggle.active {
-      background: var(--accent, #d4b896);
-      color: #1c1c20;
-      border-color: var(--accent, #d4b896);
-    }
-
-    /* ─── Stage 19b — per-side crop sliders grid (T/R/B/L) ─────────── */
-    .crop-grid {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 8px 12px;
-      margin-top: 6px;
-    }
-
-    .crop-cell {
-      display: flex;
-      flex-direction: column;
-      gap: 3px;
-    }
-
-    .crop-cell-label {
-      display: flex;
-      justify-content: space-between;
-      font-size: 9px;
-      letter-spacing: 0.8px;
-      text-transform: uppercase;
-      color: var(--text-tertiary, #6a6a72);
-    }
-
-    .crop-cell-label .v {
-      color: var(--text-secondary);
-      font-family: 'Geist Mono', monospace;
-    }
-
-    .crop-cell input[type=range] {
-      width: 100%;
-    }
-
-    /* ─── Stage 19f — Drafts tree (folders + drafts list) ──────────── */
-    .df-folder {
-      margin-bottom: 6px;
-    }
-
-    .df-folder-head {
-      display: flex;
-      align-items: center;
-      gap: 4px;
-      padding: 4px 6px;
-      font-size: 10px;
-      letter-spacing: 0.8px;
-      color: var(--text-secondary, #a1a1a8);
-      text-transform: uppercase;
-      cursor: pointer;
-      border-radius: 4px;
-    }
-
-    .df-folder-head:hover {
-      background: var(--bg-tertiary, #1c1c20);
-    }
-
-    .df-folder-actions {
-      margin-left: auto;
-      display: none;
-      gap: 4px;
-    }
-
-    .df-folder-head:hover .df-folder-actions {
-      display: flex;
-    }
-
-    .df-folder-btn {
-      background: none;
-      border: none;
-      color: var(--text-tertiary);
-      cursor: pointer;
-      font-size: 10px;
-      padding: 0 2px;
-    }
-
-    .df-folder-btn:hover {
-      color: var(--accent, #d4b896);
-    }
-
-    .df-draft {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      padding: 5px 6px 5px 16px;
-      border-radius: 4px;
-      cursor: pointer;
-      font-size: 10px;
-      color: var(--text-primary);
-    }
-
-    .df-draft:hover {
-      background: var(--bg-tertiary, #1c1c20);
-    }
-
-    .df-draft.active {
-      background: rgba(124, 108, 255, 0.12);
-      color: var(--accent, #d4b896);
-    }
-
-    .df-draft-name {
-      flex: 1;
-      min-width: 0;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
-
-    .df-draft-actions {
-      display: none;
-      gap: 2px;
-    }
-
-    .df-draft:hover .df-draft-actions {
-      display: flex;
-    }
-
-    .df-draft-btn {
-      background: none;
-      border: none;
-      cursor: pointer;
-      color: var(--text-tertiary);
-      font-size: 10px;
-      padding: 0 2px;
-    }
-
-    .df-draft-btn:hover {
-      color: var(--accent, #d4b896);
-    }
-
-    .df-draft-btn.danger:hover {
-      color: var(--danger, #e26b5c);
-    }
-
-    .df-empty {
-      font-size: 9px;
-      color: var(--text-tertiary, #6a6a72);
-      padding: 4px 6px;
-      font-style: italic;
-    }
-
-    /* ─── Canvas overlays (noise / scene / vfx) ────────────────────── */
-    /* All three sit inside #canvas at unscaled (1:1) pixel coords so the
-   canvas-level transform:scale(zoom) renders them at the same scale
-   as the layers. pointer-events:none so they don't eat clicks meant
-   for layers or the deselect handler. */
-    .canvas-bg-fx,
-    .canvas-scene-overlay,
-    .canvas-vfx-overlay {
-      position: absolute;
-      top: 0;
-      left: 0;
-      width: 100%;
-      height: 100%;
-      pointer-events: none;
-    }
-
-    .canvas-bg-fx {
-      mix-blend-mode: overlay;
-    }
-
-    .field-row label {
-      font-size: 10px;
-      color: var(--text-tertiary);
-      width: 14px;
-    }
-
-    .num-input {
-      flex: 1;
-      min-width: 0;
-      background: var(--bg-tertiary);
-      border: 1px solid var(--border);
-      border-radius: 6px;
-      padding: 6px 8px;
-      color: var(--text-primary);
-      font-family: 'Geist Mono', monospace;
-      font-size: 11px;
-      outline: none;
-    }
-
-    .num-input:focus {
-      border-color: var(--accent);
-    }
-
-    .select {
-      width: 100%;
-      background: var(--bg-tertiary);
-      border: 1px solid var(--border);
-      border-radius: 7px;
-      padding: 8px 10px;
-      color: var(--text-primary);
-      font-family: inherit;
-      font-size: 11px;
-      outline: none;
-    }
-
-    .select:focus {
-      border-color: var(--accent);
-    }
-
-    .option-grid {
-      display: grid;
-      grid-template-columns: repeat(2, 1fr);
-      gap: 5px;
-    }
-
-    .option-card {
-      background: var(--bg-tertiary);
-      border: 1px solid var(--border);
-      border-radius: 7px;
-      padding: 9px 5px;
-      cursor: pointer;
-      text-align: center;
-      font-size: 10px;
-      color: var(--text-secondary);
-      font-weight: 500;
-      letter-spacing: 0.3px;
-      transition: all 0.12s ease;
-    }
-
-    .option-card:hover {
-      border-color: var(--border-strong);
-      color: var(--text-primary);
-    }
-
-    .option-card.active {
-      border-color: var(--accent);
-      color: var(--accent);
-      background: rgba(124, 108, 255, 0.06);
-    }
-
-    .option-card-icon {
-      display: block;
-      font-size: 13px;
-      margin-bottom: 3px;
-    }
-
-    .bg-grid {
-      display: grid;
-      grid-template-columns: repeat(3, 1fr);
-      gap: 5px;
-    }
-
-    .bg-swatch {
-      aspect-ratio: 1;
-      border-radius: 6px;
-      cursor: pointer;
-      border: 2px solid transparent;
-      background-size: cover;
-      background-position: center;
-      position: relative;
-      overflow: hidden;
-      transition: transform 0.1s ease;
-    }
-
-    .bg-swatch:hover {
-      transform: scale(1.04);
-    }
-
-    .bg-swatch.active {
-      border-color: var(--accent);
-    }
-
-    .bg-swatch::after {
-      content: attr(data-name);
-      position: absolute;
-      inset: auto 0 2px 0;
-      text-align: center;
-      font-size: 8px;
-      font-family: 'Geist Mono', monospace;
-      color: rgba(255, 255, 255, 0.9);
-      text-shadow: 0 1px 2px rgba(0, 0, 0, 0.7);
-      letter-spacing: 0.3px;
-    }
-
-    .slider-row {
-      margin-bottom: 10px;
-    }
-
-    .slider-label {
-      display: flex;
-      justify-content: space-between;
-      font-size: 10px;
-      color: var(--text-secondary);
-      margin-bottom: 4px;
-      letter-spacing: 0.3px;
-    }
-
-    .slider-value {
-      font-family: 'Geist Mono', monospace;
-      color: var(--text-primary);
-      font-size: 10px;
-    }
-
-    /* Stage 19l — custom slider tracks.
-   The default browser look is a thin grey line + a hard puck. We
-   replace with a soft indigo-tinted track + a glowing thumb that
-   responds to hover/active states. Subtle but immediately reads
-   as "this app was crafted, not generated". */
-    input[type="range"] {
-      width: 100%;
-      -webkit-appearance: none;
-      appearance: none;
-      background: transparent;
-      cursor: pointer;
-      height: 18px;
-      /* generous hit area */
-    }
-
-    input[type="range"]::-webkit-slider-runnable-track {
-      height: 4px;
-      background: linear-gradient(to right, var(--surface-3), var(--surface-3));
-      border-radius: 2px;
-      border: 1px solid var(--line);
-    }
-
-    input[type="range"]::-moz-range-track {
-      height: 4px;
-      background: var(--surface-3);
-      border-radius: 2px;
-      border: 1px solid var(--line);
-    }
-
-    input[type="range"]::-webkit-slider-thumb {
-      -webkit-appearance: none;
-      width: 14px;
-      height: 14px;
-      border-radius: 50%;
-      background: var(--ink-1);
-      margin-top: -6px;
-      box-shadow:
-        0 0 0 1px var(--line-strong),
-        0 2px 6px rgba(0, 0, 0, 0.35);
-      transition: box-shadow var(--t-fast) var(--ease-out),
-        transform var(--t-fast) var(--ease-out);
-    }
-
-    input[type="range"]::-webkit-slider-thumb:hover {
-      box-shadow:
-        0 0 0 4px var(--accent-glow),
-        0 2px 6px rgba(0, 0, 0, 0.35);
-    }
-
-    input[type="range"]:active::-webkit-slider-thumb,
-    input[type="range"]::-webkit-slider-thumb:active {
-      background: var(--accent);
-      transform: scale(1.1);
-    }
-
-    input[type="range"]::-moz-range-thumb {
-      width: 14px;
-      height: 14px;
-      border: none;
-      border-radius: 50%;
-      background: var(--ink-1);
-      box-shadow:
-        0 0 0 1px var(--line-strong),
-        0 2px 6px rgba(0, 0, 0, 0.35);
-    }
-
-    input[type="range"]:focus {
-      outline: none;
-    }
-
-    input[type="range"]:focus::-webkit-slider-thumb {
-      box-shadow:
-        0 0 0 4px var(--accent-glow),
-        0 2px 6px rgba(0, 0, 0, 0.35);
-    }
-
-    /* ─── Stage 19l — button system ─────────────────────────────────
-   .btn-primary  = filled indigo, used for CTAs (Save, Done).
-   .btn-secondary = subtle outline, used everywhere else.
-   .btn-ghost     = transparent, low-emphasis (rare).
-   Consistent radius, font, height, transition; no more random
-   one-off button styles bolted on per section. */
-    .btn-primary {
-      flex: 1;
-      background: var(--accent);
-      color: #fff;
-      border: 1px solid transparent;
-      border-radius: var(--r-md);
-      padding: 8px 12px;
-      font-size: 11px;
-      font-weight: 600;
-      letter-spacing: -0.005em;
-      cursor: pointer;
-      transition: background var(--t-fast) var(--ease-out),
-        transform var(--t-fast) var(--ease-out),
-        box-shadow var(--t-fast) var(--ease-out);
-      box-shadow:
-        0 0 0 1px rgba(255, 255, 255, 0.08) inset,
-        0 1px 0 rgba(255, 255, 255, 0.06) inset,
-        0 1px 2px rgba(0, 0, 0, 0.25);
-    }
-
-    .btn-primary:hover {
-      background: var(--accent-strong);
-      transform: translateY(-1px);
-      box-shadow:
-        0 0 0 1px rgba(255, 255, 255, 0.10) inset,
-        0 6px 18px var(--accent-glow);
-    }
-
-    .btn-primary:active {
-      transform: translateY(0);
-      background: var(--accent-deep);
-    }
-
-    .btn-secondary {
-      background: var(--surface-2);
-      border: 1px solid var(--line);
-      color: var(--ink-2);
-      border-radius: var(--r-md);
-      padding: 7px 11px;
-      font-size: 11px;
-      font-weight: 500;
-      cursor: pointer;
-      white-space: nowrap;
-      transition: border-color var(--t-fast) var(--ease-out),
-        color var(--t-fast) var(--ease-out),
-        background var(--t-fast) var(--ease-out);
-    }
-
-    .btn-secondary:hover {
-      border-color: var(--line-strong);
-      color: var(--ink-1);
-      background: var(--surface-3);
-    }
-
-    .btn-secondary:active {
-      background: var(--surface-4);
-    }
-
-    /* ─── Layer list ────────────────────────────────────────────── */
-
-    .layer-list {
-      display: flex;
-      flex-direction: column;
-      gap: 4px;
-    }
-
-    .layer-item {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      background: var(--bg-tertiary);
-      border: 1px solid var(--border);
-      border-radius: 7px;
-      padding: 7px 8px;
-      cursor: pointer;
-      transition: all 0.12s ease;
-    }
-
-    .layer-item:hover {
-      border-color: var(--border-strong);
-    }
-
-    .layer-item.active {
-      border-color: var(--accent);
-      background: rgba(124, 108, 255, 0.04);
-    }
-
-    .layer-item.bg-layer {
-      border-style: dashed;
-    }
-
-    .layer-thumb {
-      width: 28px;
-      height: 22px;
-      border-radius: 4px;
-      background: var(--bg-quaternary);
-      background-size: cover;
-      background-position: center;
-      flex-shrink: 0;
-      display: grid;
-      place-items: center;
-      color: var(--text-tertiary);
-      font-size: 11px;
-    }
-
-    .layer-meta {
-      flex: 1;
-      min-width: 0;
-    }
-
-    .layer-name {
-      font-size: 11px;
-      color: var(--text-primary);
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-
-    .layer-frame {
-      font-size: 9px;
-      color: var(--text-tertiary);
-      font-family: 'Geist Mono', monospace;
-    }
-
-    .layer-actions {
-      display: flex;
-      gap: 2px;
-    }
-
-    .layer-btn {
-      background: transparent;
-      border: none;
-      cursor: pointer;
-      color: var(--text-tertiary);
-      font-size: 12px;
-      padding: 2px 5px;
-      border-radius: 4px;
-      line-height: 1;
-    }
-
-    .layer-btn:hover {
-      color: var(--text-primary);
-      background: rgba(255, 255, 255, 0.04);
-    }
-
-    .layer-btn.danger:hover {
-      color: var(--danger);
-    }
-
-    .empty-layers {
-      text-align: center;
-      padding: 16px 8px;
-      color: var(--text-tertiary);
-      font-style: italic;
-      font-family: 'Instrument Serif', serif;
-      font-size: 12px;
-    }
-
-    /* ─── Image picker grid ─────────────────────────────────────── */
-
-    .image-picker {
-      display: grid;
-      grid-template-columns: repeat(3, 1fr);
-      gap: 4px;
-      max-height: 180px;
-      overflow-y: auto;
-      padding: 4px;
-      background: var(--bg-tertiary);
-      border-radius: 7px;
-      border: 1px solid var(--border);
-    }
-
-    .image-picker::-webkit-scrollbar {
-      width: 4px;
-    }
-
-    .image-picker::-webkit-scrollbar-thumb {
-      background: var(--border);
-      border-radius: 2px;
-    }
-
-    .pick-thumb {
-      aspect-ratio: 1;
-      border-radius: 4px;
-      cursor: pointer;
-      background-size: cover;
-      background-position: center;
-      border: 2px solid transparent;
-      transition: transform 0.1s ease;
-    }
-
-    .pick-thumb:hover {
-      transform: scale(1.06);
-    }
-
-    .pick-thumb.active {
-      border-color: var(--accent);
-    }
-
-    .pick-loading {
-      grid-column: 1 / -1;
-      text-align: center;
-      font-size: 10px;
-      color: var(--text-tertiary);
-      padding: 16px;
-      font-family: 'Geist Mono', monospace;
-    }
-
-    .upload-mini {
-      display: block;
-      border: 1.5px dashed var(--border-strong);
-      border-radius: 7px;
-      padding: 10px;
-      text-align: center;
-      cursor: pointer;
-      color: var(--text-secondary);
-      font-size: 11px;
-      margin-top: 6px;
-      transition: all 0.15s ease;
-    }
-
-    .upload-mini:hover {
-      border-color: var(--accent);
-      color: var(--accent);
-    }
-
-    .url-input {
-      width: 100%;
-      background: var(--bg-tertiary);
-      border: 1px solid var(--border);
-      border-radius: 7px;
-      padding: 7px 10px;
-      font-family: 'Geist Mono', monospace;
-      font-size: 10px;
-      color: var(--text-primary);
-      outline: none;
-      margin-top: 6px;
-    }
-
-    .url-input:focus {
-      border-color: var(--accent);
-    }
-
-    /* ─── Canvas area ───────────────────────────────────────────── */
-
-    .canvas-area {
-      position: relative;
-      overflow: hidden;
-      background:
-        radial-gradient(circle at 50% 50%, rgba(255, 255, 255, 0.015), transparent 70%),
-        var(--bg-primary);
-    }
-
-    /* The scrollable viewport inside the area. */
-    .canvas-viewport {
-      position: absolute;
-      inset: 50px 0 0 0;
-      overflow: auto;
-    }
-
-    .canvas-viewport::-webkit-scrollbar {
-      width: 10px;
-      height: 10px;
-    }
-
-    .canvas-viewport::-webkit-scrollbar-thumb {
-      background: var(--border-strong);
-      border-radius: 5px;
-    }
-
-    .canvas-viewport::-webkit-scrollbar-track {
-      background: var(--bg-secondary);
-    }
-
-    /* Stage 18.2 — inner flex spacer. min-w/h of 100% guarantees the
-   canvas centers when it's smaller than the viewport. When the canvas
-   (after zoom) exceeds the viewport, the spacer keeps the padding so
-   you get equal breathing room around the canvas while scrolling. */
-    .canvas-spacer {
-      min-width: 100%;
-      min-height: 100%;
-      padding: 80px;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      box-sizing: border-box;
-    }
-
-    /* The wrapper that holds the SCALED visual size so flex centering
-   uses true rendered dimensions, not the unscaled raw 1600x1200 box. */
-    .canvas-outer {
-      position: relative;
-      flex-shrink: 0;
-    }
-
-    /* Stage 19l — canvas toolbar refined.
-   Floating pill at top of canvas area. Frosted background, finer
-   borders, monospace for numeric chips (dims + zoom), tactile
-   zoom buttons. */
-    .canvas-toolbar {
-      position: absolute;
-      top: 14px;
-      left: 50%;
-      transform: translateX(-50%);
-      display: flex;
-      gap: 4px;
-      align-items: center;
-      background: rgba(15, 16, 19, 0.85);
-      backdrop-filter: blur(12px) saturate(160%);
-      -webkit-backdrop-filter: blur(12px) saturate(160%);
-      border: 1px solid var(--line);
-      border-radius: 10px;
-      padding: 4px;
-      z-index: 50;
-      font-family: 'Geist Mono', monospace;
-      font-size: 10px;
-      box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
-    }
-
-    .canvas-toolbar .chip {
-      padding: 6px 10px;
-      border-radius: 6px;
-      color: var(--ink-3);
-      white-space: nowrap;
-      letter-spacing: -0.005em;
-    }
-
-    .canvas-toolbar .chip strong {
-      color: var(--ink-1);
-      font-weight: 500;
-    }
-
-    .canvas-toolbar .divider {
-      width: 1px;
-      height: 20px;
-      background: var(--line);
-      margin: 0 2px;
-    }
-
-    .zoom-btn {
-      background: transparent;
-      border: 1px solid transparent;
-      color: var(--ink-2);
-      width: 28px;
-      height: 28px;
-      border-radius: 6px;
-      cursor: pointer;
-      font-size: 14px;
-      display: grid;
-      place-items: center;
-      padding: 0;
-      transition: background var(--t-fast), color var(--t-fast), border-color var(--t-fast);
-    }
-
-    .zoom-btn:hover {
-      background: var(--surface-3);
-      color: var(--ink-1);
-    }
-
-    .zoom-btn:active {
-      background: var(--surface-4);
-    }
-
-    .zoom-display {
-      font-family: 'Geist Mono', monospace;
-      font-size: 11px;
-      color: var(--ink-1);
-      min-width: 48px;
-      text-align: center;
-      padding: 0 6px;
-    }
-
-    #canvas {
-      position: absolute;
-      top: 0;
-      left: 0;
-      overflow: hidden;
-      border-radius: 14px;
-      box-shadow: 0 30px 80px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.04);
-      transform-origin: top left;
-      /* anchor stays at canvas-outer's 0,0 */
-      transition: background 0.2s ease;
-      /* Width/height (unscaled) + transform: scale(zoom) applied via JS */
-    }
-
-    .layer-stage {
-      position: absolute;
-      top: 0;
-      left: 0;
-      /* always (0,0); position via transform */
-      cursor: move;
-      transform-origin: center center;
-      /* Stage 18.10 — no will-change / contain / backface-visibility.
-     They were hurting more than helping. Let the browser decide
-     when to GPU-promote based on actual gesture activity. */
-      /* Stage 19j — gentle fade-in when a new layer pops into view.
-     Disabled during drag (the inline transform overrides this so
-     the animation only plays on the initial paint). */
-      animation: ms-layer-enter 0.22s ease-out;
-    }
-
-    @keyframes ms-layer-enter {
-      from {
-        opacity: 0;
-      }
-
-      to {
-        opacity: 1;
-      }
-    }
-
-    /* Stage 19j — the .layer-stage outline (CSS `outline`) was an
-   un-clipped per-element rectangle that always rendered at the
-   FULL layer bounds even when crop hid most of the layer. We
-   replaced it with a child `.layer-outline` div whose position is
-   computed from layer.crop so the outline always traces the
-   visible region. BG layer still uses a CSS outline since it
-   isn't croppable. */
-    .layer-outline {
-      position: absolute;
-      border: 2px dashed var(--accent, #d4b896);
-      pointer-events: none;
-      z-index: 999;
-      border-radius: inherit;
-      /* match parent's border-radius for smooth look */
-      box-sizing: border-box;
-    }
-
-    .layer-stage.dragging {
-      cursor: grabbing;
-    }
-
-    /* Child media must NOT capture mouse events; otherwise the inner
-   <img>/<video> wins the mousedown the drag handler needs. */
-    .layer-stage>* {
-      pointer-events: none;
-    }
-
-    .layer-stage .handle {
-      pointer-events: auto;
-    }
-
-    .layer-stage .crop-handle {
-      pointer-events: auto;
-    }
-
-    /* (.handle styles live in the resize-handles block above) */
-
-    /* Stage 19i — `.layer-content` is the new clipped wrapper inside
-   each layer-stage. It fills the stage and carries clip-path,
-   border-radius, overflow:hidden, and the STYLE preset background.
-   Handles live as siblings to it inside the stage and therefore
-   escape the clip-path — fixes the user-reported "resize handles
-   vanish after crop" bug from 2026-05-28. */
-    .layer-content {
-      position: absolute;
-      inset: 0;
-      /* top/right/bottom/left = 0 = fill parent */
-      pointer-events: none;
-      /* Stage 19k — always clip overflow. After bakeCrop runs, the
-     inner image element becomes larger than the container and is
-     translated into negative space; without overflow:hidden the
-     "off-screen" portion of the image would render outside the
-     layer-content's box and ruin the composition. */
-      overflow: hidden;
-    }
-
-    /* Stage 19k — Crop-mode panel header + footer.
-   When state.cropMode is true we replace the side panel with a
-   tight focused UI: the title strip explains what's happening, the
-   crop sliders, and a Done/Cancel button row. Other layer controls
-   are gone — "all other controls disappear" per user request. */
-    .crop-mode-banner {
-      background: rgba(124, 108, 255, 0.10);
-      border: 1px solid rgba(124, 108, 255, 0.30);
-      border-radius: 8px;
-      padding: 10px 12px;
-      margin-bottom: 14px;
-      font-size: 11px;
-      color: var(--accent, #d4b896);
-      line-height: 1.45;
-    }
-
-    .crop-mode-banner b {
-      font-weight: 600;
-    }
-
-    .crop-mode-actions {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 6px;
-      margin-top: 14px;
-    }
-
-    .crop-mode-actions .btn-primary,
-    .crop-mode-actions .btn-secondary {
-      padding: 10px 12px;
-      font-size: 12px;
-      letter-spacing: 0.4px;
-    }
-
-    /* Stage 19i — Crop handles. Distinct visual language so the user
-   knows they're in crop mode, not resize mode. Amber tint + larger
-   hit area so they're easy to grab even at high zoom. */
-    .crop-handle {
-      position: absolute;
-      width: 16px;
-      height: 16px;
-      background: var(--accent, #d4b896);
-      border: 2px solid #1c1c20;
-      border-radius: 3px;
-      /* square-ish to differ from resize circles */
-      z-index: 1001;
-      /* above the resize handles */
-      transform: translate(-50%, -50%);
-      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
-      cursor: pointer;
-    }
-
-    .crop-handle.h-n {
-      cursor: ns-resize;
-    }
-
-    .crop-handle.h-s {
-      cursor: ns-resize;
-    }
-
-    .crop-handle.h-e {
-      cursor: ew-resize;
-    }
-
-    .crop-handle.h-w {
-      cursor: ew-resize;
-    }
-
-    /* Dashed overlay outlining the visible (cropped) rectangle so the
-   user has a clear preview of what they're keeping. */
-    .crop-overlay {
-      position: absolute;
-      border: 1.5px dashed var(--accent, #d4b896);
-      pointer-events: none;
-      z-index: 1000;
-    }
-
-    /* When crop mode is active on the selected layer, dim its visible
-   region edges slightly so the crop boundary stands out. */
-    .layer-stage.crop-mode .layer-content {
-      filter: brightness(1.05);
-    }
-
-    .layer-stage.bg-stage {
-      cursor: move;
-      /* Behind everything */
-      z-index: 0 !important;
-    }
-
-    /* BG layer outline — not croppable, so the simple CSS outline still
-   suffices. Dotted accent so it reads as "selected but locked-ish". */
-    .layer-stage.bg-stage.selected {
-      outline: 2px dotted rgba(124, 108, 255, 0.7);
-      outline-offset: 4px;
-    }
-
-    /* Resize handles on selected layer.
-   Stage 19j — added a subtle accent ring + transition so the handles
-   feel responsive to hover, and pop slightly when grabbed. */
-    .handle {
-      position: absolute;
-      width: 12px;
-      height: 12px;
-      background: var(--accent);
-      border: 1.5px solid #1c1c20;
-      border-radius: 50%;
-      z-index: 1000;
-      transform: translate(-50%, -50%);
-      box-shadow: 0 0 0 0 rgba(124, 108, 255, 0);
-      transition: box-shadow 0.15s ease, transform 0.12s ease;
-    }
-
-    .handle:hover {
-      box-shadow: 0 0 0 4px rgba(124, 108, 255, 0.18);
-    }
-
-    .handle:active {
-      transform: translate(-50%, -50%) scale(1.18);
-    }
-
-    .handle.h-nw {
-      top: 0;
-      left: 0;
-      cursor: nwse-resize;
-    }
-
-    .handle.h-n {
-      top: 0;
-      left: 50%;
-      cursor: ns-resize;
-    }
-
-    .handle.h-ne {
-      top: 0;
-      left: 100%;
-      cursor: nesw-resize;
-    }
-
-    .handle.h-e {
-      top: 50%;
-      left: 100%;
-      cursor: ew-resize;
-    }
-
-    .handle.h-se {
-      top: 100%;
-      left: 100%;
-      cursor: nwse-resize;
-    }
-
-    .handle.h-s {
-      top: 100%;
-      left: 50%;
-      cursor: ns-resize;
-    }
-
-    .handle.h-sw {
-      top: 100%;
-      left: 0;
-      cursor: nesw-resize;
-    }
-
-    .handle.h-w {
-      top: 50%;
-      left: 0;
-      cursor: ew-resize;
-    }
-
-    /* Stage 19j → 19l — empty-state hero, redesigned.
-   - Geometric glyph (concentric circles) instead of serif star
-   - Tight modern wordmark in display weight
-   - Clear primary action hint via accent colour
-   Reads as "real product", not generic placeholder. */
-    .empty-canvas {
-      position: absolute;
-      inset: 0;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      gap: 14px;
-      color: var(--ink-2);
-      text-align: center;
-      padding: 32px;
-      pointer-events: none;
-    }
-
-    .empty-canvas .empty-glyph {
-      width: 72px;
-      height: 72px;
-      border-radius: 50%;
-      background:
-        radial-gradient(circle at center, var(--accent-glow) 0%, transparent 70%),
-        radial-gradient(circle at center, transparent 24px, var(--line-strong) 25px, transparent 26px),
-        radial-gradient(circle at center, transparent 34px, var(--line) 35px, transparent 36px);
-      display: grid;
-      place-items: center;
-      margin-bottom: 8px;
-      opacity: 0.85;
-    }
-
-    .empty-canvas .empty-glyph::after {
-      content: '';
-      width: 14px;
-      height: 14px;
-      border-radius: 50%;
-      background: var(--accent);
-      box-shadow: 0 0 16px var(--accent-glow);
-    }
-
-    .empty-canvas .empty-title {
-      font-family: 'Geist', sans-serif;
-      font-weight: 600;
-      font-size: 18px;
-      letter-spacing: -0.02em;
-      color: var(--ink-1);
-    }
-
-    .empty-canvas .empty-sub {
-      font-size: 12px;
-      letter-spacing: -0.005em;
-      color: var(--ink-3);
-      max-width: 320px;
-      line-height: 1.5;
-    }
-
-    .empty-canvas em {
-      color: var(--accent);
-      font-style: normal;
-      font-weight: 500;
-    }
-
-    /* ─── Quick-action toolbar on right panel ───────────────────── */
-
-    .quick-actions {
-      display: grid;
-      grid-template-columns: repeat(5, 1fr);
-      gap: 4px;
-      margin-bottom: 10px;
-    }
-
-    .quick-actions .btn-secondary {
-      padding: 7px 4px;
-      font-size: 11px;
-      text-align: center;
-    }
-
-    .quick-actions .btn-secondary.active {
-      border-color: var(--accent);
-      color: var(--accent);
-    }
-
-    /* ─── Frames ────────────────────────────────────────────────── */
-
-    /* Browser */
-    .fr-browser {
-      background: #1d1d1f;
-      border-radius: 12px;
-      overflow: hidden;
-      box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.4), 0 20px 50px rgba(0, 0, 0, 0.3);
-    }
-
-    .fr-browser .bar {
-      background: #2a2a2c;
-      padding: 9px 14px;
-      display: flex;
-      align-items: center;
-      gap: 7px;
-    }
-
-    .fr-browser .dot {
-      width: 11px;
-      height: 11px;
-      border-radius: 50%;
-    }
-
-    .fr-browser .dot:nth-child(1) {
-      background: #ff5f57;
-    }
-
-    .fr-browser .dot:nth-child(2) {
-      background: #ffbd2e;
-    }
-
-    .fr-browser .dot:nth-child(3) {
-      background: #28c941;
-    }
-
-    .fr-browser .url {
-      flex: 1;
-      margin-left: 10px;
-      background: #1a1a1c;
-      border-radius: 5px;
-      padding: 5px 12px;
-      font-family: 'Geist Mono', monospace;
-      font-size: 10px;
-      color: #888;
-    }
-
-    .fr-browser .body {
-      background: #fff;
-      display: block;
-    }
-
-    .fr-browser .body img {
-      width: 100%;
-      height: 100%;
-      display: block;
-      object-fit: cover;
-    }
-
-    .fr-browser .body .ph {
-      display: grid;
-      place-items: center;
-      height: 100%;
-      color: #bbb;
-      font-size: 11px;
-      padding: 32px;
-    }
-
-    /* Phone */
-    .fr-phone {
-      background: #1d1d1f;
-      border-radius: 34px;
-      padding: 9px;
-      position: relative;
-      box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.05) inset, 0 18px 40px rgba(0, 0, 0, 0.4);
-    }
-
-    .fr-phone .notch {
-      position: absolute;
-      top: 17px;
-      left: 50%;
-      transform: translateX(-50%);
-      width: 80px;
-      height: 20px;
-      background: #1d1d1f;
-      border-radius: 0 0 14px 14px;
-      z-index: 4;
-    }
-
-    .fr-phone .screen {
-      background: #fff;
-      border-radius: 26px;
-      overflow: hidden;
-      position: relative;
-      width: 100%;
-      height: 100%;
-    }
-
-    .fr-phone .screen img {
-      width: 100%;
-      height: 100%;
-      object-fit: cover;
-    }
-
-    .fr-phone .screen .ph {
-      display: grid;
-      place-items: center;
-      height: 100%;
-      color: #bbb;
-      font-size: 11px;
-    }
-
-    /* Laptop */
-    .fr-laptop {
-      display: inline-block;
-      width: 100%;
-      height: 100%;
-    }
-
-    .fr-laptop .screen {
-      background: #1d1d1f;
-      border-radius: 10px 10px 3px 3px;
-      padding: 11px 11px 7px;
-      box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.04) inset, 0 14px 30px rgba(0, 0, 0, 0.35);
-    }
-
-    .fr-laptop .content {
-      background: #fff;
-      border-radius: 2px;
-      overflow: hidden;
-    }
-
-    .fr-laptop .content img {
-      width: 100%;
-      height: 100%;
-      object-fit: cover;
-    }
-
-    .fr-laptop .content .ph {
-      display: grid;
-      place-items: center;
-      height: 100%;
-      color: #bbb;
-      font-size: 11px;
-    }
-
-    .fr-laptop .base {
-      background: linear-gradient(to bottom, #2a2a2c, #1d1d1f);
-      height: 9px;
-      border-radius: 0 0 7px 7px;
-      margin: 0 -10px;
-      position: relative;
-    }
-
-    .fr-laptop .base::before {
-      content: '';
-      position: absolute;
-      top: 0;
-      left: 50%;
-      transform: translateX(-50%);
-      width: 65px;
-      height: 3px;
-      background: #161618;
-      border-radius: 0 0 7px 7px;
-    }
-
-    /* Tablet */
-    .fr-tablet {
-      background: #1d1d1f;
-      border-radius: 22px;
-      padding: 12px;
-      box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.05) inset, 0 18px 40px rgba(0, 0, 0, 0.35);
-    }
-
-    .fr-tablet .screen {
-      background: #fff;
-      border-radius: 12px;
-      overflow: hidden;
-      width: 100%;
-      height: 100%;
-    }
-
-    .fr-tablet .screen img {
-      width: 100%;
-      height: 100%;
-      object-fit: cover;
-    }
-
-    .fr-tablet .screen .ph {
-      display: grid;
-      place-items: center;
-      height: 100%;
-      color: #bbb;
-      font-size: 11px;
-    }
-
-    /* No frame */
-    .fr-none {
-      background: #fff;
-      border-radius: 6px;
-      overflow: hidden;
-      box-shadow: 0 14px 30px rgba(0, 0, 0, 0.25);
-      width: 100%;
-      height: 100%;
-    }
-
-    .fr-none img {
-      width: 100%;
-      height: 100%;
-      display: block;
-      object-fit: cover;
-    }
-
-    .fr-none .ph {
-      display: grid;
-      place-items: center;
-      height: 100%;
-      color: #bbb;
-      font-size: 11px;
-      padding: 24px;
-    }
-
-    /* Background-layer frame: like fr-none but no border-radius and no shadow */
-    .fr-bg {
-      width: 100%;
-      height: 100%;
-      overflow: hidden;
-      /* Stage 19k — establishes the containing block for the inner
-     absolutely-positioned img/video that applyLayerVisuals sets
-     when layer.imageBox is non-null. Without this the img would
-     position relative to .layer-content (its grandparent) and
-     escape the frame slot. */
-      position: relative;
-    }
-
-    /* Stage 19k — same containing-block trick for every frame's image
-   slot, so a baked imageBox lands inside the slot, not the layer. */
-    .fr-none,
-    .fr-browser .body,
-    .fr-phone .screen,
-    .fr-laptop .content,
-    .fr-tablet .screen {
-      position: relative;
-    }
-
-    .fr-bg img,
-    .fr-bg video {
-      width: 100%;
-      height: 100%;
-      display: block;
-      object-fit: cover;
-      /* Stage 19h — quality hint for high-res bg sources. Browsers
-     default to bilinear which can look soft when a 4K source gets
-     down-scaled to a 1600×1200 canvas. `high-quality` opts into the
-     better algorithm where supported (Chromium 105+, Safari TP).
-     NOTE: do NOT add `-webkit-optimize-contrast` here — that flag is
-     a misnomer and actually forces nearest-neighbor in Chromium,
-     making the image look WORSE for photographic bg images. */
-      image-rendering: auto;
-      image-rendering: high-quality;
-    }
-
-    /* All frames render video the same way as img — same object-fit */
-    .fr-browser .body video,
-    .fr-phone .screen video,
-    .fr-laptop .content video,
-    .fr-tablet .screen video,
-    .fr-none video {
-      width: 100%;
-      height: 100%;
-      display: block;
-      object-fit: cover;
-    }
-
-    /* Stage 18.2 — video picker thumbs need a ▶ badge so the user knows
-   a tile is a video, not just a still. */
-    .pick-thumb.is-video {
-      background-color: #1d1d1f;
-      /* dark fallback if poster fails */
-    }
-
-    .pick-thumb.is-video::after {
-      content: '▶';
-      position: absolute;
-      inset: auto 4px 4px auto;
-      background: rgba(0, 0, 0, 0.7);
-      color: #fff;
-      font-size: 9px;
-      padding: 1px 4px;
-      border-radius: 3px;
-      pointer-events: none;
-    }
-
-    .pick-thumb {
-      position: relative;
-    }
-
-    .pick-thumb video {
-      width: 100%;
-      height: 100%;
-      object-fit: cover;
-      display: block;
-      border-radius: inherit;
-      pointer-events: none;
-    }
-
-    /* Stage 19l — export FAB redesigned.
-   Primary export = indigo (matches brand); secondary export
-   (WebM) = subtle ghost button. No more gradient amber. */
-    .fab-export {
-      position: absolute;
-      bottom: 18px;
-      right: 18px;
-      padding: 11px 18px;
-      background: var(--accent);
-      color: #fff;
-      border: none;
-      border-radius: var(--r-lg);
-      font-size: 12px;
-      font-weight: 600;
-      cursor: pointer;
-      letter-spacing: -0.005em;
-      z-index: 50;
-      box-shadow:
-        0 0 0 1px rgba(255, 255, 255, 0.08) inset,
-        0 1px 0 rgba(255, 255, 255, 0.06) inset,
-        0 12px 30px var(--accent-glow);
-      transition: transform var(--t-fast) var(--ease-out),
-        background var(--t-fast) var(--ease-out),
-        box-shadow var(--t-fast) var(--ease-out);
-    }
-
-    .fab-export:hover {
-      background: var(--accent-strong);
-      transform: translateY(-1px);
-      box-shadow:
-        0 0 0 1px rgba(255, 255, 255, 0.10) inset,
-        0 16px 36px var(--accent-glow);
-    }
-
-    .fab-export:active {
-      transform: translateY(0);
-      background: var(--accent-deep);
-    }
-
-    .fab-export:disabled {
-      opacity: 0.5;
-      cursor: progress;
-      transform: none;
-    }
-
-    .fab-export--ghost {
-      background: var(--surface-2);
-      color: var(--ink-1);
-      box-shadow:
-        0 0 0 1px var(--line-strong) inset,
-        0 8px 22px rgba(0, 0, 0, 0.30);
-    }
-
-    .fab-export--ghost:hover {
-      background: var(--surface-3);
-      box-shadow:
-        0 0 0 1px var(--accent-edge) inset,
-        0 12px 28px rgba(0, 0, 0, 0.35);
-    }
-
-    .fab-export--ghost:active {
-      background: var(--surface-4);
-    }
-
-    .no-selection {
-      color: var(--ink-3);
-      font-size: 11px;
-      letter-spacing: -0.005em;
-      padding: 16px 0;
-      text-align: center;
-    }
-
-    .hint-bar {
-      position: absolute;
-      bottom: 18px;
-      left: 18px;
-      background: rgba(19, 19, 22, 0.85);
-      backdrop-filter: blur(8px);
-      -webkit-backdrop-filter: blur(8px);
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 8px 12px;
-      font-family: 'Geist Mono', monospace;
-      font-size: 10px;
-      color: var(--text-tertiary);
-      z-index: 50;
-      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
-    }
-
-    .hint-bar kbd {
-      background: var(--bg-tertiary);
-      padding: 1px 5px;
-      border-radius: 3px;
-      border: 1px solid var(--border-strong);
-      color: var(--text-secondary);
-      font-family: inherit;
-      font-size: 9px;
-    }
-  </style>
+:root {
+  /* ─── Surfaces (Apple dark palette) ───────────────────── */
+  --canvas:     #000000;
+  --surface-0:  #1d1d1f;
+  --surface-1:  #272729;
+  --surface-2:  #2a2a2c;
+  --surface-3:  #333333;
+  --surface-4:  #3d3d3d;
+
+  /* ─── Lines (hairlines, not borders) ──────────────────── */
+  --line:        rgba(255, 255, 255, 0.08);
+  --line-strong: rgba(255, 255, 255, 0.18);
+
+  /* ─── Ink (Apple body-on-dark palette) ─────────────────── */
+  --ink-1: #f5f5f7;
+  --ink-2: #a1a1a6;
+  --ink-3: #6e6e73;
+  --ink-4: #424245;
+
+  /* ─── Brand — single accent: Action Blue ──────────────── */
+  --accent:        #0066cc;
+  --accent-strong: #0071e3;
+  --accent-deep:   #004999;
+  --accent-glow:   rgba(0, 102, 204, 0.20);
+  --accent-edge:   rgba(0, 102, 204, 0.45);
+  --accent-soft:   rgba(0, 102, 204, 0.08);
+  --accent-on-dark: #2997ff;
+
+  /* ─── Semantic ────────────────────────────────────────── */
+  --danger:  #ff453a;
+  --success: #30d158;
+  --warning: #ff9f0a;
+
+  /* ─── Apple radius scale ─────────────────────────────── */
+  --r-xs:  5px;
+  --r-sm:  8px;
+  --r-md:  11px;
+  --r-lg:  18px;
+  --r-xl:  22px;
+  --r-pill: 9999px;
+
+  /* ─── Motion (Apple ease-out spring) ─────────────────── */
+  --ease-out:    cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
+  --t-fast:   0.15s;
+  --t-med:    0.25s;
+  --t-slow:   0.35s;
+
+  /* ─── Apple product shadow (the only shadow in the system) */
+  --shadow-product: 0 3px 5px 30px rgba(0, 0, 0, 0.22);
+
+  /* ─── Legacy aliases ──────────────────────────────────── */
+  --bg-primary:     var(--canvas);
+  --bg-secondary:   var(--surface-0);
+  --bg-tertiary:    var(--surface-2);
+  --bg-quaternary:  var(--surface-3);
+  --border:         var(--line);
+  --border-strong:  var(--line-strong);
+  --text-primary:   var(--ink-1);
+  --text-secondary: var(--ink-2);
+  --text-tertiary:  var(--ink-3);
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { height: 100%; overflow: hidden; }
+body {
+  font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  font-feature-settings: 'ss03' 1;
+  background: var(--canvas);
+  color: var(--ink-1);
+  font-size: 13px;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  letter-spacing: -0.01em;
+  line-height: 1.47;
+}
+button { font-family: inherit; }
+::selection { background: var(--accent-edge); color: var(--ink-1); }
+
+.app {
+  display: grid;
+  grid-template-columns: 280px 1fr 270px;
+  height: 100vh;
+  position: relative;
+}
+
+/* ─── Sidebars (Apple dark-tile aesthetic) ─────────────────── */
+
+.sidebar {
+  background: var(--surface-0);
+  overflow-y: auto;
+  padding: 20px 18px;
+  -webkit-font-smoothing: antialiased;
+}
+.sidebar-left { border-right: 1px solid var(--line); }
+.sidebar-right { border-left: 1px solid var(--line); }
+.sidebar::-webkit-scrollbar { width: 6px; }
+.sidebar::-webkit-scrollbar-track { background: transparent; }
+.sidebar::-webkit-scrollbar-thumb {
+  background: var(--surface-3);
+  border-radius: 3px;
+}
+.sidebar::-webkit-scrollbar-thumb:hover { background: var(--surface-4); }
+
+/* Brand block — Apple-style wordmark with pill-shaped mark. */
+.brand {
+  display: flex; align-items: center; gap: 12px;
+  margin-bottom: 24px; padding-bottom: 16px;
+  border-bottom: 1px solid var(--line);
+}
+.brand-mark {
+  width: 34px; height: 34px;
+  border-radius: var(--r-sm);
+  background: var(--accent);
+  display: grid; place-items: center;
+  font-family: 'Inter', sans-serif;
+  font-weight: 600;
+  font-size: 17px;
+  color: #fff;
+  letter-spacing: -0.02em;
+}
+.brand-name {
+  font-family: 'Inter', sans-serif;
+  font-weight: 600;
+  font-size: 15px;
+  line-height: 1.19;
+  letter-spacing: -0.02em;
+  color: var(--ink-1);
+  margin-bottom: 2px;
+}
+.brand-tag {
+  font-size: 10px;
+  color: var(--ink-3);
+  letter-spacing: 0.012em;
+  font-weight: 500;
+  display: flex; align-items: center; gap: 5px;
+}
+.brand-tag::before {
+  content: '';
+  width: 5px; height: 5px;
+  background: var(--success);
+  border-radius: 50%;
+  opacity: 0.7;
+}
+
+.section { margin-bottom: 22px; }
+.section-label {
+  font-size: 10px;
+  letter-spacing: 0.012em;
+  color: var(--ink-3);
+  margin-bottom: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  display: flex; align-items: center;
+  justify-content: space-between;
+}
+
+/* ─── Form controls ─────────────────────────────────────────── */
+
+.field-row { display: flex; gap: 6px; align-items: center; margin-bottom: 6px; }
+
+/* Style preset grid */
+.style-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+  margin-top: 4px;
+}
+.style-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 4px 8px;
+  border: 1.5px solid transparent;
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 9px;
+  letter-spacing: 0.4px;
+  color: var(--ink-2);
+  transition: border-color var(--t-fast) var(--ease-out),
+              background var(--t-fast) var(--ease-out),
+              transform var(--t-fast) var(--ease-out);
+}
+.style-card:active { transform: scale(0.95); }
+.style-card:hover {
+  border-color: var(--line-strong);
+  background: var(--surface-3);
+}
+.style-card.active {
+  border-color: var(--accent-on-dark);
+  color: var(--ink-1);
+}
+.style-swatch {
+  display: block;
+  width: 100%;
+  height: 32px;
+  border-radius: var(--r-xs);
+}
+.style-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+
+/* BORDER preset 3-button row */
+.border-row {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  margin-bottom: 6px;
+}
+.border-card {
+  padding: 8px 6px;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  color: var(--ink-2);
+  border-radius: var(--r-sm);
+  font-family: inherit;
+  font-size: 10px;
+  letter-spacing: 0.3px;
+  cursor: pointer;
+  transition: border-color var(--t-fast) var(--ease-out),
+              color var(--t-fast) var(--ease-out),
+              transform var(--t-fast) var(--ease-out);
+}
+.border-card:hover { border-color: var(--accent-on-dark); color: var(--ink-1); }
+.border-card:active { transform: scale(0.95); }
+
+/* FX / Scene / VFX preset rows */
+.fx-row { display: flex; gap: 6px; margin-top: 4px; }
+.fx-card {
+  flex: 1;
+  padding: 7px 4px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  color: var(--ink-2);
+  border-radius: var(--r-sm);
+  font-family: inherit;
+  font-size: 10px;
+  letter-spacing: 0.3px;
+  cursor: pointer;
+  transition: border-color var(--t-fast) var(--ease-out),
+              color var(--t-fast) var(--ease-out),
+              background var(--t-fast) var(--ease-out),
+              transform var(--t-fast) var(--ease-out);
+  text-align: center;
+}
+.fx-card:hover { border-color: var(--accent-on-dark); color: var(--ink-1); }
+.fx-card:active { transform: scale(0.95); }
+.fx-card.active {
+  border-color: var(--accent-on-dark);
+  color: var(--accent-on-dark);
+  background: rgba(41, 151, 255, 0.08);
+}
+.fx-toggle-row { display: flex; gap: 6px; margin-top: 6px; }
+.fx-toggle {
+  flex: 1;
+  padding: 5px 4px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  color: var(--ink-2);
+  border-radius: var(--r-xs);
+  font-size: 9px;
+  letter-spacing: 0.8px;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: background var(--t-fast), color var(--t-fast), border-color var(--t-fast),
+              transform var(--t-fast);
+}
+.fx-toggle:active { transform: scale(0.95); }
+.fx-toggle.active {
+  background: var(--accent-on-dark);
+  color: #1d1d1f;
+  border-color: var(--accent-on-dark);
+}
+
+/* Per-side crop sliders grid (T/R/B/L) */
+.crop-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px 12px;
+  margin-top: 6px;
+}
+.crop-cell { display: flex; flex-direction: column; gap: 3px; }
+.crop-cell-label {
+  display: flex; justify-content: space-between;
+  font-size: 9px; letter-spacing: 0.8px;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+.crop-cell-label .v { color: var(--ink-1); font-family: 'SF Mono', ui-monospace, monospace; }
+.crop-cell input[type=range] { width: 100%; }
+
+/* Drafts tree (folders + drafts list) */
+.df-folder { margin-bottom: 6px; }
+.df-folder-head {
+  display: flex; align-items: center; gap: 4px;
+  padding: 4px 6px;
+  font-size: 10px;
+  letter-spacing: 0.8px;
+  color: var(--ink-2);
+  text-transform: uppercase;
+  cursor: pointer;
+  border-radius: var(--r-xs);
+}
+.df-folder-head:hover { background: var(--surface-2); }
+.df-folder-actions { margin-left: auto; display: none; gap: 4px; }
+.df-folder-head:hover .df-folder-actions { display: flex; }
+.df-folder-btn {
+  background: none; border: none; color: var(--ink-3);
+  cursor: pointer; font-size: 10px; padding: 0 2px;
+}
+.df-folder-btn:hover { color: var(--accent-on-dark); }
+.df-draft {
+  display: flex; align-items: center; gap: 6px;
+  padding: 5px 6px 5px 16px;
+  border-radius: var(--r-xs);
+  cursor: pointer;
+  font-size: 10px;
+  color: var(--ink-1);
+}
+.df-draft:hover { background: var(--surface-2); }
+.df-draft.active { background: rgba(41, 151, 255, 0.10); color: var(--accent-on-dark); }
+.df-draft-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.df-draft-actions { display: none; gap: 2px; }
+.df-draft:hover .df-draft-actions { display: flex; }
+.df-draft-btn {
+  background: none; border: none; cursor: pointer;
+  color: var(--ink-3);
+  font-size: 10px; padding: 0 2px;
+}
+.df-draft-btn:hover { color: var(--accent-on-dark); }
+.df-draft-btn.danger:hover { color: var(--danger); }
+.df-empty {
+  font-size: 9px;
+  color: var(--ink-3);
+  padding: 4px 6px;
+  font-style: italic;
+}
+
+/* Canvas overlays (noise / scene / vfx) */
+.canvas-bg-fx,
+.canvas-scene-overlay,
+.canvas-vfx-overlay {
+  position: absolute;
+  top: 0; left: 0;
+  width: 100%; height: 100%;
+  pointer-events: none;
+}
+.canvas-bg-fx { mix-blend-mode: overlay; }
+
+.field-row label { font-size: 10px; color: var(--ink-3); width: 14px; }
+.num-input {
+  flex: 1; min-width: 0;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  padding: 6px 8px;
+  color: var(--ink-1);
+  font-family: 'SF Mono', ui-monospace, monospace;
+  font-size: 11px;
+  outline: none;
+  transition: border-color var(--t-fast) var(--ease-out);
+}
+.num-input:focus { border-color: var(--accent-on-dark); }
+
+.select {
+  width: 100%;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  padding: 8px 10px;
+  color: var(--ink-1);
+  font-family: inherit;
+  font-size: 11px;
+  outline: none;
+  transition: border-color var(--t-fast) var(--ease-out);
+}
+.select:focus { border-color: var(--accent-on-dark); }
+
+.option-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 5px; }
+.option-card {
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-xs);
+  padding: 9px 5px;
+  cursor: pointer;
+  text-align: center;
+  font-size: 10px;
+  color: var(--ink-2);
+  font-weight: 500;
+  letter-spacing: 0.3px;
+  transition: border-color var(--t-fast) var(--ease-out),
+              color var(--t-fast) var(--ease-out),
+              background var(--t-fast) var(--ease-out),
+              transform var(--t-fast) var(--ease-out);
+}
+.option-card:hover { border-color: var(--line-strong); color: var(--ink-1); }
+.option-card:active { transform: scale(0.95); }
+.option-card.active {
+  border-color: var(--accent-on-dark);
+  color: var(--accent-on-dark);
+  background: rgba(41, 151, 255, 0.06);
+}
+.option-card-icon { display: block; font-size: 13px; margin-bottom: 3px; }
+
+.bg-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; }
+.bg-swatch {
+  aspect-ratio: 1;
+  border-radius: var(--r-xs);
+  cursor: pointer;
+  border: 2px solid transparent;
+  background-size: cover; background-position: center;
+  position: relative;
+  overflow: hidden;
+  transition: transform var(--t-fast) var(--ease-out);
+}
+.bg-swatch:hover { transform: scale(1.04); }
+.bg-swatch.active { border-color: var(--accent-on-dark); }
+.bg-swatch::after {
+  content: attr(data-name);
+  position: absolute; inset: auto 0 2px 0;
+  text-align: center;
+  font-size: 8px;
+  font-family: 'SF Mono', ui-monospace, monospace;
+  color: rgba(255,255,255,0.9);
+  text-shadow: 0 1px 2px rgba(0,0,0,0.7);
+  letter-spacing: 0.3px;
+}
+
+.slider-row { margin-bottom: 10px; }
+.slider-label {
+  display: flex; justify-content: space-between;
+  font-size: 10px; color: var(--ink-2);
+  margin-bottom: 4px; letter-spacing: 0.3px;
+}
+.slider-value {
+  font-family: 'SF Mono', ui-monospace, monospace;
+  color: var(--ink-1); font-size: 10px;
+}
+/* Apple-style range sliders — thin track, glowing thumb. */
+input[type="range"] {
+  width: 100%; -webkit-appearance: none; appearance: none;
+  background: transparent; cursor: pointer;
+  height: 18px;
+}
+input[type="range"]::-webkit-slider-runnable-track {
+  height: 4px;
+  background: var(--surface-3);
+  border-radius: 2px;
+}
+input[type="range"]::-moz-range-track {
+  height: 4px;
+  background: var(--surface-3);
+  border-radius: 2px;
+}
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 14px; height: 14px; border-radius: 50%;
+  background: var(--ink-1);
+  margin-top: -5px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+  transition: box-shadow var(--t-fast) var(--ease-out),
+              transform  var(--t-fast) var(--ease-out);
+}
+input[type="range"]::-webkit-slider-thumb:hover {
+  box-shadow:
+    0 0 0 4px rgba(41, 151, 255, 0.20),
+    0 1px 3px rgba(0, 0, 0, 0.3);
+}
+input[type="range"]:active::-webkit-slider-thumb,
+input[type="range"]::-webkit-slider-thumb:active {
+  background: var(--accent-on-dark);
+  transform: scale(0.92);
+}
+input[type="range"]::-moz-range-thumb {
+  width: 14px; height: 14px; border: none; border-radius: 50%;
+  background: var(--ink-1);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+}
+input[type="range"]:focus { outline: none; }
+input[type="range"]:focus::-webkit-slider-thumb {
+  box-shadow:
+    0 0 0 3px rgba(0, 113, 227, 0.40),
+    0 1px 3px rgba(0, 0, 0, 0.3);
+}
+
+/* ─── Apple-style button system ──────────────────────────────── */
+.btn-primary {
+  flex: 1;
+  background: var(--accent-on-dark);
+  color: #1d1d1f;
+  border: none;
+  border-radius: var(--r-pill);
+  padding: 8px 16px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  cursor: pointer;
+  transition: background var(--t-fast) var(--ease-out),
+              transform var(--t-fast) var(--ease-out);
+}
+.btn-primary:hover { background: #4db0ff; }
+.btn-primary:active { transform: scale(0.95); background: var(--accent); }
+.btn-primary:focus-visible { outline: 2px solid var(--accent-strong); outline-offset: 2px; }
+
+.btn-secondary {
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  color: var(--ink-1);
+  border-radius: var(--r-sm);
+  padding: 7px 11px;
+  font-size: 11px;
+  font-weight: 400;
+  cursor: pointer;
+  white-space: nowrap;
+  letter-spacing: -0.01em;
+  transition: border-color var(--t-fast) var(--ease-out),
+              color var(--t-fast) var(--ease-out),
+              background var(--t-fast) var(--ease-out),
+              transform var(--t-fast) var(--ease-out);
+}
+.btn-secondary:hover {
+  border-color: var(--line-strong);
+  color: var(--ink-1);
+  background: var(--surface-3);
+}
+.btn-secondary:active { background: var(--surface-4); transform: scale(0.95); }
+
+/* ─── Layer list ────────────────────────────────────────────── */
+
+.layer-list { display: flex; flex-direction: column; gap: 4px; }
+.layer-item {
+  display: flex; align-items: center; gap: 8px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  padding: 7px 8px;
+  cursor: pointer;
+  transition: border-color var(--t-fast) var(--ease-out),
+              background var(--t-fast) var(--ease-out);
+}
+.layer-item:hover { border-color: var(--line-strong); }
+.layer-item.active {
+  border-color: var(--accent-on-dark);
+  background: rgba(41, 151, 255, 0.04);
+}
+.layer-item.bg-layer {
+  border-style: dashed;
+}
+.layer-thumb {
+  width: 28px; height: 22px; border-radius: var(--r-xs);
+  background: var(--surface-4);
+  background-size: cover; background-position: center;
+  flex-shrink: 0;
+  display: grid; place-items: center;
+  color: var(--ink-3);
+  font-size: 11px;
+}
+.layer-meta { flex: 1; min-width: 0; }
+.layer-name {
+  font-size: 11px;
+  color: var(--ink-1);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.layer-frame {
+  font-size: 9px; color: var(--ink-3);
+  font-family: 'SF Mono', ui-monospace, monospace;
+}
+.layer-actions { display: flex; gap: 2px; }
+.layer-btn {
+  background: transparent; border: none; cursor: pointer;
+  color: var(--ink-3); font-size: 12px; padding: 2px 5px;
+  border-radius: var(--r-xs);
+  line-height: 1;
+  transition: color var(--t-fast), background var(--t-fast);
+}
+.layer-btn:hover { color: var(--ink-1); background: rgba(255,255,255,0.04); }
+.layer-btn.danger:hover { color: var(--danger); }
+
+.empty-layers {
+  text-align: center; padding: 16px 8px;
+  color: var(--ink-3);
+  font-style: italic;
+  font-size: 12px;
+}
+
+/* ─── Image picker grid ─────────────────────────────────────── */
+
+.image-picker {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  max-height: 180px;
+  overflow-y: auto;
+  padding: 4px;
+  background: var(--surface-2);
+  border-radius: var(--r-sm);
+  border: 1px solid var(--line);
+}
+.image-picker::-webkit-scrollbar { width: 4px; }
+.image-picker::-webkit-scrollbar-thumb { background: var(--surface-3); border-radius: 2px; }
+.pick-thumb {
+  aspect-ratio: 1;
+  border-radius: var(--r-xs);
+  cursor: pointer;
+  background-size: cover; background-position: center;
+  border: 2px solid transparent;
+  transition: transform var(--t-fast) var(--ease-out);
+  position: relative;
+}
+.pick-thumb:hover { transform: scale(1.06); }
+.pick-thumb.active { border-color: var(--accent-on-dark); }
+.pick-loading {
+  grid-column: 1 / -1;
+  text-align: center;
+  font-size: 10px;
+  color: var(--ink-3);
+  padding: 16px;
+  font-family: 'SF Mono', ui-monospace, monospace;
+}
+.upload-mini {
+  display: block;
+  border: 1.5px dashed var(--line-strong);
+  border-radius: var(--r-sm);
+  padding: 10px;
+  text-align: center;
+  cursor: pointer;
+  color: var(--ink-2);
+  font-size: 11px;
+  margin-top: 6px;
+  transition: border-color var(--t-fast) var(--ease-out),
+              color var(--t-fast) var(--ease-out);
+}
+.upload-mini:hover { border-color: var(--accent-on-dark); color: var(--accent-on-dark); }
+.url-input {
+  width: 100%;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  padding: 7px 10px;
+  font-family: 'SF Mono', ui-monospace, monospace;
+  font-size: 10px;
+  color: var(--ink-1);
+  outline: none;
+  margin-top: 6px;
+  transition: border-color var(--t-fast) var(--ease-out);
+}
+.url-input:focus { border-color: var(--accent-on-dark); }
+
+/* ─── Canvas area ───────────────────────────────────────────── */
+
+.canvas-area {
+  position: relative;
+  overflow: hidden;
+  background: var(--canvas);
+}
+
+/* The scrollable viewport inside the area. */
+.canvas-viewport {
+  position: absolute; inset: 50px 0 0 0;
+  overflow: auto;
+}
+.canvas-viewport::-webkit-scrollbar { width: 10px; height: 10px; }
+.canvas-viewport::-webkit-scrollbar-thumb { background: var(--surface-3); border-radius: 5px; }
+.canvas-viewport::-webkit-scrollbar-track { background: var(--surface-0); }
+
+/* inner flex spacer — min-w/h of 100% guarantees canvas centers
+   when smaller than viewport; padding keeps breathing room while scrolling. */
+.canvas-spacer {
+  min-width: 100%;
+  min-height: 100%;
+  padding: 80px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+}
+
+/* Wrapper that holds the SCALED visual size for flex centering. */
+.canvas-outer {
+  position: relative;
+  flex-shrink: 0;
+}
+
+/* Apple-style floating toolbar — frosted pill, Action Blue accent. */
+.canvas-toolbar {
+  position: absolute; top: 14px; left: 50%; transform: translateX(-50%);
+  display: flex; gap: 4px; align-items: center;
+  background: rgba(29, 29, 31, 0.80);
+  backdrop-filter: saturate(180%) blur(20px);
+  -webkit-backdrop-filter: saturate(180%) blur(20px);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  border-radius: var(--r-pill);
+  padding: 4px;
+  z-index: 50;
+  font-family: 'SF Mono', ui-monospace, monospace;
+  font-size: 10px;
+}
+.canvas-toolbar .chip {
+  padding: 6px 10px;
+  border-radius: var(--r-sm);
+  color: var(--ink-3);
+  white-space: nowrap;
+  letter-spacing: -0.005em;
+}
+.canvas-toolbar .chip strong {
+  color: var(--ink-1);
+  font-weight: 500;
+}
+.canvas-toolbar .divider {
+  width: 1px; height: 20px;
+  background: var(--line);
+  margin: 0 2px;
+}
+.zoom-btn {
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--ink-2);
+  width: 28px; height: 28px;
+  border-radius: var(--r-sm);
+  cursor: pointer;
+  font-size: 14px;
+  display: grid; place-items: center;
+  padding: 0;
+  transition: background var(--t-fast), color var(--t-fast), transform var(--t-fast);
+}
+.zoom-btn:hover {
+  background: var(--surface-3);
+  color: var(--ink-1);
+}
+.zoom-btn:active {
+  background: var(--surface-4);
+  transform: scale(0.95);
+}
+.zoom-display {
+  font-family: 'SF Mono', ui-monospace, monospace;
+  font-size: 11px;
+  color: var(--ink-1);
+  min-width: 48px;
+  text-align: center;
+  padding: 0 6px;
+}
+
+#canvas {
+  position: absolute; top: 0; left: 0;
+  overflow: hidden;
+  border-radius: var(--r-md);
+  box-shadow: var(--shadow-product);
+  transform-origin: top left;
+  transition: background 0.2s ease;
+}
+
+.layer-stage {
+  position: absolute;
+  top: 0; left: 0;             /* always (0,0); position via transform */
+  cursor: move;
+  transform-origin: center center;
+  animation: ms-layer-enter 0.22s ease-out;
+}
+@keyframes ms-layer-enter {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+
+/* .layer-outline traces the visible region (respects crop) */
+.layer-outline {
+  position: absolute;
+  border: 2px dashed var(--accent-on-dark);
+  pointer-events: none;
+  z-index: 999;
+  border-radius: inherit;
+  box-sizing: border-box;
+}
+.layer-stage.dragging { cursor: grabbing; }
+
+/* Child media must NOT capture mouse events */
+.layer-stage > * { pointer-events: none; }
+.layer-stage .handle { pointer-events: auto; }
+.layer-stage .crop-handle { pointer-events: auto; }
+
+/* .layer-content is the clipped wrapper; handles sit as siblings outside it */
+.layer-content {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+/* Crop-mode panel header + footer */
+.crop-mode-banner {
+  background: rgba(41, 151, 255, 0.08);
+  border: 1px solid rgba(41, 151, 255, 0.25);
+  border-radius: var(--r-sm);
+  padding: 10px 12px;
+  margin-bottom: 14px;
+  font-size: 11px;
+  color: var(--accent-on-dark);
+  line-height: 1.45;
+}
+.crop-mode-banner b { font-weight: 600; }
+.crop-mode-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  margin-top: 14px;
+}
+.crop-mode-actions .btn-primary,
+.crop-mode-actions .btn-secondary {
+  padding: 10px 12px;
+  font-size: 12px;
+  letter-spacing: -0.01em;
+}
+
+/* Crop handles — Action Blue */
+.crop-handle {
+  position: absolute;
+  width: 16px; height: 16px;
+  background: var(--accent-on-dark);
+  border: 2px solid #1d1d1f;
+  border-radius: 3px;
+  z-index: 1001;
+  transform: translate(-50%, -50%);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
+  cursor: pointer;
+  transition: transform var(--t-fast) var(--ease-out);
+}
+.crop-handle:active { transform: translate(-50%, -50%) scale(0.92); }
+.crop-handle.h-n { cursor: ns-resize; }
+.crop-handle.h-s { cursor: ns-resize; }
+.crop-handle.h-e { cursor: ew-resize; }
+.crop-handle.h-w { cursor: ew-resize; }
+.crop-overlay {
+  position: absolute;
+  border: 1.5px dashed var(--accent-on-dark);
+  pointer-events: none;
+  z-index: 1000;
+}
+.layer-stage.crop-mode .layer-content { filter: brightness(1.05); }
+
+.layer-stage.bg-stage {
+  cursor: move;
+  z-index: 0 !important;
+}
+.layer-stage.bg-stage.selected {
+  outline: 2px dotted rgba(41, 151, 255, 0.7);
+  outline-offset: 4px;
+}
+
+/* Resize handles on selected layer */
+.handle {
+  position: absolute;
+  width: 12px; height: 12px;
+  background: var(--accent-on-dark);
+  border: 1.5px solid #1d1d1f;
+  border-radius: 50%;
+  z-index: 1000;
+  transform: translate(-50%, -50%);
+  box-shadow: 0 0 0 0 rgba(41, 151, 255, 0);
+  transition: box-shadow var(--t-fast) var(--ease-out), transform var(--t-fast) var(--ease-out);
+}
+.handle:hover {
+  box-shadow: 0 0 0 4px rgba(41, 151, 255, 0.18);
+}
+.handle:active {
+  transform: translate(-50%, -50%) scale(0.9);
+}
+.handle.h-nw { top: 0;    left: 0;    cursor: nwse-resize; }
+.handle.h-n  { top: 0;    left: 50%;  cursor: ns-resize; }
+.handle.h-ne { top: 0;    left: 100%; cursor: nesw-resize; }
+.handle.h-e  { top: 50%;  left: 100%; cursor: ew-resize; }
+.handle.h-se { top: 100%; left: 100%; cursor: nwse-resize; }
+.handle.h-s  { top: 100%; left: 50%;  cursor: ns-resize; }
+.handle.h-sw { top: 100%; left: 0;    cursor: nesw-resize; }
+.handle.h-w  { top: 50%;  left: 0;    cursor: ew-resize; }
+
+/* Apple-style empty state */
+.empty-canvas {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  color: var(--ink-2);
+  text-align: center;
+  padding: 32px;
+  pointer-events: none;
+}
+.empty-canvas .empty-glyph {
+  width: 72px; height: 72px;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle at center, rgba(41, 151, 255, 0.18) 0%, transparent 70%),
+    radial-gradient(circle at center, transparent 24px, var(--line-strong) 25px, transparent 26px),
+    radial-gradient(circle at center, transparent 34px, var(--line) 35px, transparent 36px);
+  display: grid; place-items: center;
+  margin-bottom: 8px;
+  opacity: 0.85;
+}
+.empty-canvas .empty-glyph::after {
+  content: '';
+  width: 14px; height: 14px;
+  border-radius: 50%;
+  background: var(--accent-on-dark);
+}
+.empty-canvas .empty-title {
+  font-family: 'Inter', system-ui, sans-serif;
+  font-weight: 600;
+  font-size: 18px;
+  letter-spacing: -0.02em;
+  color: var(--ink-1);
+}
+.empty-canvas .empty-sub {
+  font-size: 12px;
+  letter-spacing: -0.005em;
+  color: var(--ink-3);
+  max-width: 320px;
+  line-height: 1.5;
+}
+.empty-canvas em {
+  color: var(--accent-on-dark);
+  font-style: normal;
+  font-weight: 500;
+}
+
+/* ─── Quick-action toolbar on right panel ───────────────────── */
+
+.quick-actions {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 4px;
+  margin-bottom: 10px;
+}
+.quick-actions .btn-secondary {
+  padding: 7px 4px;
+  font-size: 11px;
+  text-align: center;
+}
+.quick-actions .btn-secondary.active {
+  border-color: var(--accent-on-dark);
+  color: var(--accent-on-dark);
+}
+
+/* ─── Device Frames ─────────────────────────────────────────── */
+
+/* Browser */
+.fr-browser {
+  background: #1d1d1f;
+  border-radius: var(--r-md);
+  overflow: hidden;
+  box-shadow: var(--shadow-product);
+}
+.fr-browser .bar {
+  background: #2a2a2c;
+  padding: 9px 14px;
+  display: flex; align-items: center; gap: 7px;
+}
+.fr-browser .dot { width: 11px; height: 11px; border-radius: 50%; }
+.fr-browser .dot:nth-child(1) { background: #ff5f57; }
+.fr-browser .dot:nth-child(2) { background: #ffbd2e; }
+.fr-browser .dot:nth-child(3) { background: #28c941; }
+.fr-browser .url {
+  flex: 1; margin-left: 10px;
+  background: #1d1d1f;
+  border-radius: 5px;
+  padding: 5px 12px;
+  font-family: 'SF Mono', ui-monospace, monospace;
+  font-size: 10px; color: #8e8e93;
+}
+.fr-browser .body { background: #fff; display: block; position: relative; }
+
+/* Phone — Apple Dynamic Island style */
+.fr-phone {
+  background: #1d1d1f;
+  border-radius: 34px;
+  padding: 9px;
+  position: relative;
+  box-shadow: var(--shadow-product);
+}
+.fr-phone .notch {
+  position: absolute; top: 17px; left: 50%; transform: translateX(-50%);
+  width: 80px; height: 20px;
+  background: #1d1d1f;
+  border-radius: 0 0 14px 14px;
+  z-index: 4;
+}
+.fr-phone .screen {
+  background: #fff;
+  border-radius: 26px;
+  overflow: hidden;
+  position: relative;
+  width: 100%; height: 100%;
+}
+
+/* Laptop */
+.fr-laptop { display: inline-block; width: 100%; height: 100%; }
+.fr-laptop .screen {
+  background: #1d1d1f;
+  border-radius: 10px 10px 3px 3px;
+  padding: 11px 11px 7px;
+  box-shadow: var(--shadow-product);
+}
+.fr-laptop .content { background: #fff; border-radius: 2px; overflow: hidden; position: relative; }
+.fr-laptop .content img { width: 100%; height: 100%; object-fit: cover; }
+.fr-laptop .content .ph { display: grid; place-items: center; height: 100%; color: #bbb; font-size: 11px; }
+.fr-laptop .base {
+  background: linear-gradient(to bottom, #2a2a2c, #1d1d1f);
+  height: 9px;
+  border-radius: 0 0 var(--r-sm) var(--r-sm);
+  margin: 0 -10px;
+  position: relative;
+}
+.fr-laptop .base::before {
+  content: '';
+  position: absolute; top: 0; left: 50%; transform: translateX(-50%);
+  width: 65px; height: 3px;
+  background: #161618;
+  border-radius: 0 0 7px 7px;
+}
+
+/* Tablet */
+.fr-tablet {
+  background: #1d1d1f;
+  border-radius: 22px;
+  padding: 12px;
+  box-shadow: var(--shadow-product);
+}
+.fr-tablet .screen {
+  background: #fff;
+  border-radius: var(--r-md);
+  overflow: hidden;
+  position: relative;
+  width: 100%; height: 100%;
+}
+.fr-tablet .screen img { width: 100%; height: 100%; object-fit: cover; }
+.fr-tablet .screen .ph { display: grid; place-items: center; height: 100%; color: #bbb; font-size: 11px; }
+
+/* No frame */
+.fr-none {
+  background: #fff;
+  border-radius: var(--r-sm);
+  overflow: hidden;
+  box-shadow: var(--shadow-product);
+  width: 100%; height: 100%;
+  position: relative;
+}
+.fr-none img { width: 100%; height: 100%; display: block; object-fit: cover; }
+.fr-none .ph { display: grid; place-items: center; height: 100%; color: #bbb; font-size: 11px; padding: 24px; }
+
+/* Background-layer frame */
+.fr-bg {
+  width: 100%; height: 100%;
+  overflow: hidden;
+  position: relative;
+}
+.fr-none,
+.fr-browser .body,
+.fr-phone .screen,
+.fr-laptop .content,
+.fr-tablet .screen { position: relative; }
+.fr-bg img, .fr-bg video {
+  width: 100%; height: 100%; display: block; object-fit: cover;
+  image-rendering: auto;
+  image-rendering: high-quality;
+}
+
+/* All frames render video same as img */
+.fr-browser .body video,
+.fr-phone .screen video,
+.fr-laptop .content video,
+.fr-tablet .screen video,
+.fr-none video { width: 100%; height: 100%; display: block; object-fit: cover; }
+
+/* Video picker thumbs — ▶ badge */
+.pick-thumb.is-video {
+  background-color: #1d1d1f;
+}
+.pick-thumb.is-video::after {
+  content: '▶';
+  position: absolute;
+  inset: auto 4px 4px auto;
+  background: rgba(0,0,0,0.7);
+  color: #fff;
+  font-size: 9px;
+  padding: 1px 4px;
+  border-radius: 3px;
+  pointer-events: none;
+}
+.pick-thumb video {
+  width: 100%; height: 100%;
+  object-fit: cover;
+  display: block;
+  border-radius: inherit;
+  pointer-events: none;
+}
+
+/* Apple-style export FAB */
+.fab-export {
+  position: absolute; bottom: 18px; right: 18px;
+  padding: 11px 22px;
+  background: var(--accent-on-dark);
+  color: #1d1d1f;
+  border: none;
+  border-radius: var(--r-pill);
+  font-size: 13px; font-weight: 600;
+  cursor: pointer;
+  letter-spacing: -0.01em;
+  z-index: 50;
+  transition: transform var(--t-fast) var(--ease-out),
+              background var(--t-fast) var(--ease-out);
+}
+.fab-export:hover { background: #4db0ff; }
+.fab-export:active { transform: scale(0.95); background: var(--accent); }
+.fab-export:disabled { opacity: 0.5; cursor: progress; transform: none; }
+.fab-export--ghost {
+  background: var(--surface-1);
+  color: var(--ink-1);
+  border: 1px solid var(--line-strong);
+}
+.fab-export--ghost:hover {
+  background: var(--surface-2);
+  border-color: var(--accent-on-dark);
+  color: var(--accent-on-dark);
+}
+.fab-export--ghost:active { background: var(--surface-3); transform: scale(0.95); }
+
+.no-selection {
+  color: var(--ink-3);
+  font-size: 11px;
+  letter-spacing: -0.01em;
+  padding: 16px 0;
+  text-align: center;
+}
+
+/* Keyboard hint bar */
+.hint-bar {
+  position: absolute;
+  bottom: 18px; left: 18px;
+  background: rgba(29, 29, 31, 0.80);
+  backdrop-filter: saturate(180%) blur(20px);
+  -webkit-backdrop-filter: saturate(180%) blur(20px);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  border-radius: var(--r-sm);
+  padding: 8px 12px;
+  font-family: 'SF Mono', ui-monospace, monospace;
+  font-size: 10px;
+  color: var(--ink-3);
+  z-index: 50;
+}
+.hint-bar kbd {
+  background: var(--surface-3);
+  padding: 1px 5px;
+  border-radius: 3px;
+  border: 1px solid var(--line-strong);
+  color: var(--ink-1);
+  font-family: inherit;
+  font-size: 9px;
+}
+
+/* Frame containers */
+.frame-container {
+  position: absolute;
+  box-shadow: 0 0 0 1px var(--line);
+  overflow: hidden;
+}
+.frame-label {
+  position: absolute;
+  top: -24px;
+  left: 0;
+  font-size: 12px;
+  color: var(--ink-2);
+  pointer-events: none;
+}
+
+/* Context menu */
+.context-menu {
+  position: fixed;
+  background: rgba(29, 29, 31, 0.95);
+  backdrop-filter: blur(20px) saturate(180%);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-md);
+  padding: 6px;
+  z-index: 9999;
+  min-width: 180px;
+  box-shadow: 0 8px 32px rgba(0,0,0,0.45);
+  animation: ctx-in 0.12s var(--ease-out);
+}
+@keyframes ctx-in {
+  from { opacity: 0; transform: scale(0.94); }
+  to   { opacity: 1; transform: scale(1); }
+}
+.ctx-item {
+  display: flex; align-items: center; gap: 8px;
+  padding: 6px 10px;
+  border-radius: var(--r-xs);
+  font-size: 12px;
+  color: var(--ink-1);
+  cursor: pointer;
+  background: none;
+  border: none;
+  width: 100%;
+  text-align: left;
+  font-family: inherit;
+  letter-spacing: -0.01em;
+  transition: background var(--t-fast);
+}
+.ctx-item:hover { background: rgba(255,255,255,0.06); }
+.ctx-item.danger { color: var(--danger); }
+.ctx-item.danger:hover { background: rgba(255,69,58,0.08); }
+.ctx-sep {
+  height: 1px;
+  background: var(--line);
+  margin: 4px 0;
+}
+.ctx-kbd {
+  margin-left: auto;
+  font-family: 'SF Mono', ui-monospace, monospace;
+  font-size: 9px;
+  color: var(--ink-3);
+  background: var(--surface-3);
+  padding: 1px 5px;
+  border-radius: 3px;
+  border: 1px solid var(--line);
+}
+
+/* Export / Settings popup overlay */
+.popup-overlay {
+  position: fixed; inset: 0;
+  background: rgba(0,0,0,0.6);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  z-index: 8000;
+  display: flex; align-items: center; justify-content: center;
+  animation: overlay-in 0.18s var(--ease-out);
+}
+@keyframes overlay-in {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+.popup-box {
+  background: var(--surface-1);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-xl);
+  padding: 28px 32px;
+  min-width: 340px;
+  max-width: 480px;
+  width: 100%;
+  box-shadow: 0 24px 64px rgba(0,0,0,0.55);
+  animation: popup-in 0.18s var(--ease-out);
+}
+@keyframes popup-in {
+  from { opacity: 0; transform: scale(0.96) translateY(8px); }
+  to   { opacity: 1; transform: scale(1) translateY(0); }
+}
+.popup-title {
+  font-size: 16px; font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--ink-1);
+  margin-bottom: 20px;
+}
+.popup-row {
+  display: flex; align-items: center;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+.popup-label {
+  font-size: 11px; color: var(--ink-2);
+  width: 90px; flex-shrink: 0;
+}
+.popup-actions {
+  display: flex; gap: 8px; margin-top: 20px;
+  justify-content: flex-end;
+}
+</style>
 </head>
-
 <body>
 
-  <div class="app">
-    {# ─── Left sidebar ─────────────────────────────── #}
-    <aside class="sidebar sidebar-left">
-      <div class="brand">
-        <div class="brand-mark" aria-hidden="true">M</div>
-        <div>
-          <div class="brand-name">Mockup Studio</div>
-          <div class="brand-tag">v1.0 · for designers</div>
+<div class="app">
+  {# ─── Left sidebar ─────────────────────────────── #}
+  <aside class="sidebar sidebar-left" id="sidebarLeft">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">M</div>
+      <div>
+        <div class="brand-name">Mockup Studio</div>
+        <div class="brand-tag">v2.0 · for designers</div>
+      </div>
+    </div>
+
+    {# ─── Pages ───────────────────────────────────── #}
+    <div class="section pages-section" style="border-bottom:1px solid var(--border); padding-bottom:12px; margin-bottom:12px;">
+      <div class="section-label">Pages</div>
+      <div style="font-size:11px;color:var(--text-tertiary)">Page 1</div>
+    </div>
+
+    {# ─── Layers ──────────────────────────────────── #}
+    <div class="section" style="flex:1; display:flex; flex-direction:column; overflow:hidden;">
+      <div class="section-label">Layers</div>
+      <div style="display:flex;gap:6px;margin-bottom:10px">
+        <button class="btn-primary" id="addLayerBtn">+ Add layer</button>
+      </div>
+      <div class="layer-list" id="layerList" style="flex:1; overflow-y:auto;">
+        <div class="empty-layers">no layers yet</div>
+      </div>
+    </div>
+
+    {# ─── Drafts & Folders ────────────────────────── #}
+    <div class="section" style="border-top:1px solid var(--border); padding-top:16px;">
+      <div class="section-label">Drafts</div>
+      <div style="display:flex;gap:6px;margin-bottom:8px">
+        <button class="btn-primary" id="saveDraftBtn" style="flex:1">💾 Save</button>
+        <button class="btn-secondary" id="newFolderBtn" title="New folder">📁+</button>
+      </div>
+      <input type="text" class="url-input" id="currentDraftName"
+             placeholder="Untitled mockup" style="margin-bottom:8px">
+      <select id="draftFolderPick" class="select" style="margin-bottom:8px">
+        <option value="">— Unfiled —</option>
+      </select>
+      <div id="draftsTree" style="max-height:280px;overflow-y:auto;font-size:11px">
+        <div class="pick-loading">loading drafts…</div>
+      </div>
+    </div>
+  </aside>
+
+  {# ─── Center: Canvas + toolbar ─────────────────── #}
+  <main class="canvas-area" id="canvasArea">
+    <div class="canvas-toolbar">
+      <span class="chip"><strong id="dimChip">1600×1200</strong></span>
+      <div class="divider"></div>
+      <button class="btn-secondary" id="addFrameBtn" title="Add artboard frame (F)" style="font-family:monospace">◰ Frame</button>
+      <button class="btn-secondary" id="addTextBtn" title="Text layer (T)" style="font-family:monospace">T Text</button>
+      <button class="btn-secondary" id="addRectBtn" title="Rectangle (R)" style="font-family:monospace">▢ Rect</button>
+      <button class="btn-secondary" id="addCircleBtn" title="Circle (O)" style="font-family:monospace">○ Circle</button>
+      <button class="btn-secondary" id="addTriangleBtn" title="Triangle (G)" style="font-family:monospace">△ Tri</button>
+      <button class="btn-secondary" id="addLineBtn" title="Line (L)" style="font-family:monospace">╱ Line</button>
+      <div class="divider"></div>
+      <button class="zoom-btn" id="zoomOutBtn" title="Zoom out (−)">−</button>
+      <span class="zoom-display" id="zoomChip">100%</span>
+      <button class="zoom-btn" id="zoomInBtn" title="Zoom in (+)">+</button>
+      <div class="divider"></div>
+      <button class="btn-secondary" id="zoomFitBtn" title="Fit canvas to viewport">⤢ Fit</button>
+      <button class="btn-secondary" id="zoom100Btn" title="Zoom 100%">100%</button>
+    </div>
+
+    <div class="canvas-viewport" id="canvasViewport">
+      <div class="canvas-spacer">
+        <div class="canvas-outer" id="canvasOuter">
+          <div id="canvas">
+            <div class="empty-canvas" id="emptyHint">
+              <div class="empty-glyph" aria-hidden="true"></div>
+              <div class="empty-title">Start your composition</div>
+              <div class="empty-sub">Pick a background on the left, then hit <em>+ Add layer</em> to drop in a screenshot.</div>
+            </div>
+          </div>
         </div>
       </div>
+    </div>
 
+    <div class="hint-bar">
+      <kbd>↑↓←→</kbd> nudge 1px ·
+      <kbd>Shift</kbd>+arrows nudge 10px ·
+      <kbd>Del</kbd> delete ·
+      <kbd>Ctrl+D</kbd> duplicate ·
+      <kbd>Alt</kbd>+drag duplicate ·
+      <kbd>Shift</kbd>+resize = lock ratio ·
+      <kbd>Shift+2</kbd> zoom to selection ·
+      <kbd>T</kbd> text · <kbd>R</kbd> rect · <kbd>O</kbd> circle · <kbd>G</kbd> triangle · <kbd>L</kbd> line · <kbd>F</kbd> frame
+    </div>
+
+    <div style="position:absolute;bottom:18px;right:18px;display:flex;gap:8px;z-index:50">
+      <button class="fab-export" id="exportBtn" style="position:static">Export PNG</button>
+      <button class="fab-export fab-export--ghost" id="exportVideoBtn" style="position:static" title="Record a 5s WebM video of the canvas">Record WebM</button>
+      <button class="fab-export fab-export--ghost" id="exportZipBtn" style="position:static" title="Export current frame as HTML/CSS ZIP">⬇ ZIP</button>
+      <button class="fab-export" id="publishBtn" style="position:static;background:linear-gradient(135deg,#0066cc,#2997ff)" title="Publish current frame to web">▲ Publish</button>
+    </div>
+  </main>
+
+  {# ─── Right sidebar ────────────────────────────── #}
+  <aside class="sidebar sidebar-right" id="sidebarRight">
+    
+    <div id="panelNoSelection">
+      {# ─── Canvas Size ─────────────────────────────── #}
       <div class="section">
         <div class="section-label">Canvas</div>
         <select id="presetSelect" class="select" style="margin-bottom:8px">
@@ -1950,20 +1426,17 @@
         </div>
       </div>
 
+      {# ─── Background ──────────────────────────────── #}
       <div class="section">
         <div class="section-label">Background</div>
         <div class="bg-grid" id="gradientGrid"></div>
-        <div
-          style="margin-top:10px;font-size:9px;color:var(--text-tertiary);text-transform:uppercase;letter-spacing:1.5px">
-          Or click an image to use as bg layer</div>
+        <div style="margin-top:10px;font-size:9px;color:var(--text-tertiary);text-transform:uppercase;letter-spacing:1.5px">Or click an image to use as bg layer</div>
         <div id="bgImagePicker" class="image-picker" style="margin-top:6px">
           <div class="pick-loading">loading…</div>
         </div>
-        {# Stage 19h — Match BG resolution. The canvas defaults to
-        1600×1200; a 4K bg image gets down-scaled to fit and looks
-        softer than the source. This button sets canvas dims to the
-        current bg image's natural size so it renders 1:1. #}
-        <button class="btn-secondary" id="matchBgResBtn" style="margin-top:8px;width:100%;display:none">
+        {# Match BG resolution hint #}
+        <button class="btn-secondary" id="matchBgResBtn"
+                style="margin-top:8px;width:100%;display:none">
           ⤢ Match BG resolution (<span id="matchBgResHint">—</span>)
         </button>
         <p style="font-size:9px;color:var(--text-tertiary);margin-top:6px;line-height:1.4">
@@ -1972,17 +1445,15 @@
         </p>
       </div>
 
-      {# ─── Stage 19c — Canvas Bg Effects ─────────────────────────── #}
+      {# ─── Canvas Bg Effects ─────────────────────────── #}
       <div class="section">
         <div class="section-label">Bg Effects</div>
         <div class="slider-row">
-          <div class="slider-label"><span>Noise</span><span class="slider-value"><span id="bgNoiseVal">0</span>%</span>
-          </div>
+          <div class="slider-label"><span>Noise</span><span class="slider-value"><span id="bgNoiseVal">0</span>%</span></div>
           <input type="range" id="bgNoiseSlider" min="0" max="100" value="0">
         </div>
         <div class="slider-row" style="margin-top:6px">
-          <div class="slider-label"><span>Blur</span><span class="slider-value"><span id="bgBlurVal">0</span>px</span>
-          </div>
+          <div class="slider-label"><span>Blur</span><span class="slider-value"><span id="bgBlurVal">0</span>px</span></div>
           <input type="range" id="bgBlurSlider" min="0" max="40" value="0">
         </div>
         <p style="font-size:9px;color:var(--text-tertiary);margin-top:6px;line-height:1.4">
@@ -1991,7 +1462,7 @@
         </p>
       </div>
 
-      {# ─── Stage 19d — Shadow Scene overlays ─────────────────────── #}
+      {# ─── Shadow Scene overlays ─────────────────────── #}
       <div class="section">
         <div class="section-label">Scene</div>
         <div class="fx-row" id="sceneRow">
@@ -2004,13 +1475,12 @@
           <button class="fx-toggle" data-scene-pos="overlay">Overlay</button>
         </div>
         <div class="slider-row" style="margin-top:8px">
-          <div class="slider-label"><span>Strength</span><span class="slider-value"><span
-                id="sceneStrengthVal">50</span>%</span></div>
+          <div class="slider-label"><span>Strength</span><span class="slider-value"><span id="sceneStrengthVal">50</span>%</span></div>
           <input type="range" id="sceneStrengthSlider" min="0" max="100" value="50">
         </div>
       </div>
 
-      {# ─── Stage 19e — VFX presets ───────────────────────────────── #}
+      {# ─── VFX presets ───────────────────────────────── #}
       <div class="section">
         <div class="section-label">VFX</div>
         <div class="fx-row" id="vfxRow" style="flex-wrap:wrap">
@@ -2023,115 +1493,122 @@
           <button class="fx-card" data-vfx="tilt_shift">Tilt-shift</button>
         </div>
       </div>
+    </div>
 
-      {# ─── Stage 19f — Drafts & Folders ──────────────────────────── #}
-      <div class="section">
-        <div class="section-label">Drafts</div>
-        <div style="display:flex;gap:6px;margin-bottom:8px">
-          <button class="btn-primary" id="saveDraftBtn" style="flex:1">💾 Save</button>
-          <button class="btn-secondary" id="newFolderBtn" title="New folder">📁+</button>
-        </div>
-        <input type="text" class="url-input" id="currentDraftName" placeholder="Untitled mockup"
-          style="margin-bottom:8px">
-        <select id="draftFolderPick" class="select" style="margin-bottom:8px">
-          <option value="">— Unfiled —</option>
-        </select>
-        <div id="draftsTree" style="max-height:280px;overflow-y:auto;font-size:11px">
-          <div class="pick-loading">loading drafts…</div>
-        </div>
-      </div>
-    </aside>
+    <div class="section" id="layerControls" style="display:none; padding-top:0; border:none;">
+      <div class="no-selection">no layer selected</div>
+    </div>
+  </aside>
+</div>
 
-    {# ─── Center: Canvas + toolbar ─────────────────── #}
-    <main class="canvas-area">
-      <div class="canvas-toolbar">
-        <span class="chip"><strong id="dimChip">1600×1200</strong></span>
-        <div class="divider"></div>
-        <button class="zoom-btn" id="zoomOutBtn" title="Zoom out">−</button>
-        <span class="zoom-display" id="zoomChip">100%</span>
-        <button class="zoom-btn" id="zoomInBtn" title="Zoom in">+</button>
-        <div class="divider"></div>
-        <button class="btn-secondary" id="zoomFitBtn" title="Fit canvas to viewport">⤢ Fit</button>
-        <button class="btn-secondary" id="zoom100Btn" title="Zoom 100%">100%</button>
-      </div>
+{# ─── Context Menu (injected dynamically) ──── #}
+<div id="contextMenuRoot"></div>
+{# ─── Export / Settings popups (injected dynamically) ──── #}
+<div id="popupRoot"></div>
 
-      <div class="canvas-viewport" id="canvasViewport">
-        <div class="canvas-spacer">
-          <div class="canvas-outer" id="canvasOuter">
-            <div id="canvas">
-              <div class="empty-canvas" id="emptyHint">
-                <div class="empty-glyph" aria-hidden="true"></div>
-                <div class="empty-title">Start your composition</div>
-                <div class="empty-sub">Pick a background on the left, then hit <em>+ Add layer</em> to drop in a
-                  screenshot.</div>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
+<script type="module" src="{{ url_for('static', filename='js/mockup-studio/main.js') }}"></script>
+<script type="module">
+  // ─────────────────────────────────────────────────────────────────────────
+  // mockup_studio.html — inline bootstrap module
+  //
+  // All business logic lives in ES modules (main.js + its imports).
+  // main.js assigns module exports to window.* for legacy compatibility.
+  // This script wires the static DOM elements (toolbar buttons, zoom,
+  // canvas panning, preset select, drafts, infinite canvas) to those
+  // window-exposed functions.
+  //
+  // NO function definitions that belong in a module should be added here.
+  // ─────────────────────────────────────────────────────────────────────────
 
-      <div class="hint-bar">
-        <kbd>↑↓←→</kbd> nudge 1px ·
-        <kbd>Shift</kbd> + arrows nudge 10px ·
-        <kbd>Del</kbd> delete ·
-        <kbd>Ctrl+D</kbd> duplicate
-      </div>
+  // Both scripts are type="module"; browser runs them in document order.
+  // main.js is always fully executed before this inline script starts,
+  // so window.* assignments from main.js are ready here without rAF.
+  (function boot() {
+    const {
+      state,
+      renderCanvas, renderLayerList, renderLayerControls, renderAll,
+      setZoom, fitZoom, addLayer, deleteLayer, duplicateLayer,
+      groupSelectedLayers, ungroupSelectedLayers, frameSelection,
+      moveLayerZ, bringToFront, sendToBack,
+      toggleLayerLock, toggleLayerVisibility,
+      selectedLayerObj, clearSelection, saveHistorySnapshot,
+      undo, redo, updateCanvasSelection, exitCropMode,
+      loadDraftIndex, saveCurrentAsDraft, createFolder, loadDraftById,
+      withFullSizeCanvas, snapshotCanvasElement,
+      _resizeLayerToMedia, initContextMenu,
+      renderGradientGrid, _wireCanvasFxControls,
+      loadFonts, loadImages, GRADIENTS, syncInputs, _esc,
+      hideContextMenu, closeAllPopups, currentFrame,
+    } = window;
+    const newId = window.newId;
 
-      <div style="position:absolute;bottom:18px;right:18px;display:flex;gap:8px;z-index:50">
-        <button class="fab-export" id="exportBtn" style="position:static">Export PNG</button>
-        <button class="fab-export fab-export--ghost" id="exportVideoBtn" style="position:static"
-          title="Record a 5s WebM video of the canvas">Record WebM</button>
-      </div>
-    </main>
+    // ─── Seed first bg gradient ────────────────────────────────────────────
+    if (GRADIENTS && GRADIENTS.length) {
+      const frame = currentFrame();
+      if (frame && !frame.bgGradient) frame.bgGradient = GRADIENTS[0].value;
+    }
 
-    {# ─── Right sidebar ────────────────────────────── #}
-    <aside class="sidebar sidebar-right">
-      <div class="section">
-        <div class="section-label">Layers</div>
-        <div style="display:flex;gap:6px;margin-bottom:10px">
-          <button class="btn-primary" id="addLayerBtn">+ Add layer</button>
-        </div>
-        <div class="layer-list" id="layerList">
-          <div class="empty-layers">no layers yet</div>
-        </div>
-      </div>
+    // ─── Toolbar: shape / layer shortcuts ─────────────────────────────────
+    const _wire = (id, fn) => {
+      const el = document.getElementById(id);
+      if (el) el.onclick = fn;
+    };
 
-      <div class="section">
-        <div class="section-label">Selected layer</div>
-        <div id="layerControls">
-          <div class="no-selection">no layer selected</div>
-        </div>
-      </div>
-    </aside>
-  </div>
+    _wire('addLayerBtn',    () => window.addLayer());
+    _wire('addTextBtn',     () => window.addTextLayer());
+    _wire('addRectBtn',     () => window.addShape('rectangle'));
+    _wire('addCircleBtn',   () => window.addShape('circle'));
+    _wire('addTriangleBtn', () => window.addShape('triangle'));
+    _wire('addLineBtn',     () => window.addShape('line'));
+    _wire('addFrameBtn',    () => _addFrame());
 
-  <script type="module" src="{{ url_for('static', filename='js/mockup-studio/main.js') }}"></script>
-  <script defer>
-    //
-    // ─── Boot guard ──────────────────────────────────────────────────────
-    // This script has `defer` so it runs after the DOM is parsed AND after
-    // the ES module (main.js, also deferred) has run — guaranteeing that
-    // window.state, window.GRADIENTS, and all exported helpers are ready.
-    //
+    // ─── Zoom controls ─────────────────────────────────────────────────────
+    _wire('zoomInBtn',  () => setZoom(state.viewport.zoom * 1.25));
+    _wire('zoomOutBtn', () => setZoom(state.viewport.zoom / 1.25));
+    _wire('zoom100Btn', () => setZoom(1));
+    _wire('zoomFitBtn', () => setZoom(fitZoom(), true));
 
-    //
-    // ─── State ───────────────────────────────────────────────────────────
-    const state = window.state;
+    // ─── Canvas preset select ─────────────────────────────────────────────
+    const presetSel = document.getElementById('presetSelect');
+    if (presetSel) presetSel.addEventListener('change', () => {
+      const val = presetSel.value;
+      if (val === 'custom') return;
+      const [w, h] = val.split('x').map(Number);
+      const frame = currentFrame();
+      if (!frame) return;
+      frame.width = w; frame.height = h;
+      const cw = document.getElementById('canvasW');
+      const ch = document.getElementById('canvasH');
+      if (cw) cw.value = w;
+      if (ch) ch.value = h;
+      state.fitToWindow = true;
+      state.viewport.zoom = fitZoom();
+      state.zoom = state.viewport.zoom;
+      renderAll();
+    });
 
-    let nextId = 1;
-    const newId = () => `L${nextId++}`;
+    const canvasWEl = document.getElementById('canvasW');
+    const canvasHEl = document.getElementById('canvasH');
+    if (canvasWEl) canvasWEl.addEventListener('change', () => {
+      const frame = currentFrame(); if (!frame) return;
+      frame.width = parseInt(canvasWEl.value, 10) || 1600;
+      renderAll();
+    });
+    if (canvasHEl) canvasHEl.addEventListener('change', () => {
+      const frame = currentFrame(); if (!frame) return;
+      frame.height = parseInt(canvasHEl.value, 10) || 1200;
+      renderAll();
+    });
 
-    // ─── Ensure Initial Frame ────────────────────────────────────────────
-    // The module state starts with frames:[]. Every operation that reads
-    // currentFrame() needs at least one frame to exist. Create the default
-    // frame here, before any other code runs.
-    if (state.frames.length === 0) {
-      state.frames.push({
-        id: 'frame_1',
-        name: 'Frame 1',
-        x: 0, y: 0,
+    // ─── Add Frame shortcut ────────────────────────────────────────────────
+    function _addFrame() {
+      const newF = {
+        id: 'frame_' + Date.now(),
+        name: 'Frame ' + (state.frames.length + 1),
+        x: state.viewport.panX * -1 + 100,
+        y: state.viewport.panY * -1 + 100,
         width: 1600, height: 1200,
-        bgGradient: GRADIENTS[0].value,
+        bgGradient: GRADIENTS ? GRADIENTS[0].value : null,
         bgLayer: null,
         bgNoise: 0, bgBlur: 0,
         shadowScene: 'none',
@@ -2139,65 +1616,15 @@
         shadowSceneStrength: 50,
         vfx: 'none',
         clipContent: true,
-      });
-      state.selectedFrameId = 'frame_1';
+      };
+      state.frames.push(newF);
+      state.selectedFrameId = newF.id;
+      clearSelection();
+      renderAll();
     }
+    window._addFrame = _addFrame;
 
-    // Keep legacy state.bgGradient in sync with the frame (shim accessor).
-    state.bgGradient = GRADIENTS[0].value;
-
-    document.getElementById('zoomInBtn').onclick = () => setZoom(state.zoom * 1.25);
-    document.getElementById('zoomOutBtn').onclick = () => setZoom(state.zoom / 1.25);
-    document.getElementById('zoom100Btn').onclick = () => setZoom(1);
-    document.getElementById('zoomFitBtn').onclick = () => setZoom(fitZoom(), true);
-    //
-
-    //
-    // ─── Canvas preset wiring ───────────────────────────────────────────
-    //
-    const presetSelect = document.getElementById('presetSelect');
-    const canvasW = document.getElementById('canvasW');
-    const canvasH = document.getElementById('canvasH');
-
-    presetSelect.addEventListener('change', () => {
-      const v = presetSelect.value;
-      if (v === 'custom') return;
-      const [w, h] = v.split('x').map(Number);
-      state.canvas.width = w; state.canvas.height = h;
-      canvasW.value = w; canvasH.value = h;
-      state.fitToWindow = true;
-      renderCanvas();
-    });
-    [canvasW, canvasH].forEach(inp => {
-      inp.addEventListener('input', () => {
-        state.canvas.width = parseInt(canvasW.value, 10) || 800;
-        state.canvas.height = parseInt(canvasH.value, 10) || 600;
-        presetSelect.value = 'custom';
-        renderCanvas();
-      });
-    });
-
-    document.getElementById('addLayerBtn').onclick = addLayer;
-    window.addEventListener('resize', () => { if (state.fitToWindow) renderCanvas(); });
-
-
-    //
-    // ─── Stage 19f — Drafts & Folders (server-persisted) ───────────────
-    //
-    // The canvas state up to Stage 19e lives only in this tab. Refresh
-    // the page and you lose everything. This module talks to the new
-    // /mockup-studio/api/{folders,drafts} endpoints to persist canvas
-    // snapshots so the user can:
-    //   - save the current composition with a name + folder
-    //   - browse a tree of saved drafts in the left sidebar
-    //   - one-click reload any draft into the editor
-    //   - rename / re-folder / delete drafts
-    //   - create / rename / delete folders
-    //
-    // The full editor `state` object plus a small thumbnail data URL are
-    // sent verbatim on save. On load we apply the blob to `state`, reset
-    // nextId based on the highest layer id, and redraw everything.
-    //
+    // ─── Drafts state ─────────────────────────────────────────────────────
     const draftStore = {
       folders: [],
       drafts: [],
@@ -2205,403 +1632,258 @@
       currentName: '',
       currentFolderId: null,
     };
+    window.draftStore = draftStore;
 
-    // Wire the save button + new-folder button + folder picker change.
-    (function _wireDraftButtons() {
-      const sb = document.getElementById('saveDraftBtn');
-      if (sb) sb.addEventListener('click', saveCurrentAsDraft);
-      const nb = document.getElementById('newFolderBtn');
-      if (nb) nb.addEventListener('click', createFolder);
-      const fp = document.getElementById('draftFolderPick');
-      if (fp) fp.addEventListener('change', () => {
-        draftStore.currentFolderId = fp.value ? parseInt(fp.value, 10) : null;
-      });
-      const nm = document.getElementById('currentDraftName');
-      if (nm) nm.addEventListener('input', () => { draftStore.currentName = nm.value; });
-    })();
-    loadDraftIndex();
-
-    //
-    // ─── Keyboard shortcuts ─────────────────────────────────────────────
-    //
-    document.addEventListener('keydown', (e) => {
-      // Don't hijack typing in inputs or contenteditable
-      const tag = (e.target.tagName || '').toLowerCase();
-      if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
-      if (e.target.isContentEditable) return;
-
-      const ctrl = e.ctrlKey || e.metaKey;
-
-      // ── Escape ── always safe: cancel crop → deselect
-      if (e.key === 'Escape') {
-        if (state.cropMode) {
-          exitCropMode({ commit: false });
-          return;
-        }
-        closeAllPopups();
-        hideContextMenu();
-        if (state.selectedId || state.selectedIds.length) {
-          clearSelection();
-          renderLayerList();
-          renderLayerControls();
-          updateCanvasSelection();
-        }
-        return;
-      }
-
-      // ── Tool shortcuts (no modifier) ──────────────────────────────────
-      if (!ctrl && !e.altKey && !e.shiftKey) {
-        switch (e.key) {
-          case 'v': case 'V':
-            state.activeTool = 'SELECT_MOVE';
-            document.querySelectorAll('.tool-btn').forEach(b =>
-              b.classList.toggle('active', b.dataset.tool === 'SELECT_MOVE'));
-            e.preventDefault(); return;
-          case 't': case 'T':
-            state.activeTool = 'TEXT';
-            document.querySelectorAll('.tool-btn').forEach(b =>
-              b.classList.toggle('active', b.dataset.tool === 'TEXT'));
-            e.preventDefault(); return;
-          case 'r': case 'R':
-            state.activeTool = 'SHAPE';
-            document.querySelectorAll('.tool-btn').forEach(b =>
-              b.classList.toggle('active', b.dataset.tool === 'SHAPE'));
-            e.preventDefault(); return;
-          case 'f': case 'F':
-            state.activeTool = 'FRAME';
-            document.querySelectorAll('.tool-btn').forEach(b =>
-              b.classList.toggle('active', b.dataset.tool === 'FRAME'));
-            e.preventDefault(); return;
-        }
-      }
-
-      // ── Undo / Redo ───────────────────────────────────────────────────
-      if (ctrl && e.key === 'z' && !e.shiftKey) {
-        undo(); e.preventDefault(); return;
-      }
-      if (ctrl && (e.key === 'y' || (e.key === 'z' && e.shiftKey))) {
-        redo(); e.preventDefault(); return;
-      }
-
-      // ── Z-order (no ctrl) ─────────────────────────────────────────────
-      if (!ctrl && e.key === ']' && state.selectedId && state.selectedId !== 'BG') {
-        moveLayerZ(state.selectedId, +1);
-        renderCanvas(); renderLayerList(); e.preventDefault(); return;
-      }
-      if (!ctrl && e.key === '[' && state.selectedId && state.selectedId !== 'BG') {
-        moveLayerZ(state.selectedId, -1);
-        renderCanvas(); renderLayerList(); e.preventDefault(); return;
-      }
-      // ── Z-order (ctrl) ────────────────────────────────────────────────
-      if (ctrl && e.key === ']' && state.selectedId && state.selectedId !== 'BG') {
-        moveLayerToFront(state.selectedId);
-        renderCanvas(); renderLayerList(); e.preventDefault(); return;
-      }
-      if (ctrl && e.key === '[' && state.selectedId && state.selectedId !== 'BG') {
-        moveLayerToBack(state.selectedId);
-        renderCanvas(); renderLayerList(); e.preventDefault(); return;
-      }
-
-      // ── Group / Ungroup / Frame selection ─────────────────────────────
-      if (ctrl && !e.shiftKey && !e.altKey && e.key === 'g') {
-        groupSelectedLayers(); e.preventDefault(); return;
-      }
-      if (ctrl && e.shiftKey && !e.altKey && e.key === 'G') {
-        ungroupSelectedLayers(); e.preventDefault(); return;
-      }
-      if (ctrl && e.altKey && (e.key === 'g' || e.key === 'G')) {
-        frameSelection(); e.preventDefault(); return;
-      }
-
-      // ── Copy / Paste ──────────────────────────────────────────────────
-      if (ctrl && (e.key === 'c' || e.key === 'C')) {
-        if (state.selectedId && state.selectedId !== 'BG') {
-          const layer = selectedLayerObj();
-          if (layer) {
-            state.clipboard = JSON.parse(JSON.stringify(layer));
-            e.preventDefault();
-          }
-        }
-        return;
-      }
-      if (ctrl && (e.key === 'v' || e.key === 'V')) {
-        if (state.clipboard) {
-          saveHistorySnapshot();
-          const copy = JSON.parse(JSON.stringify(state.clipboard));
-          copy.id = newId();
-          copy.x = (copy.x || 0) + 20;
-          copy.y = (copy.y || 0) + 20;
-          copy.z = (state.layers.length > 0
-            ? Math.max(...state.layers.map(l => l.z || 0)) : 0) + 1;
-          state.layers.push(copy);
-          state.selectedId = copy.id;
-          renderCanvas(); renderLayerList(); renderLayerControls();
-          updateCanvasSelection();
-          e.preventDefault();
-        }
-        return;
-      }
-
-      // ── Lock / Hide ───────────────────────────────────────────────────
-      if (ctrl && e.shiftKey && e.key === 'L' && state.selectedId && state.selectedId !== 'BG') {
-        toggleLayerLock(state.selectedId);
-        renderLayerList(); renderLayerControls(); e.preventDefault(); return;
-      }
-      if (ctrl && e.shiftKey && e.key === 'H' && state.selectedId && state.selectedId !== 'BG') {
-        toggleLayerVisibility(state.selectedId);
-        renderLayerList(); renderCanvas(); e.preventDefault(); return;
-      }
-
-      // ── Rename ────────────────────────────────────────────────────────
-      if (ctrl && (e.key === 'r' || e.key === 'R') && state.selectedId && state.selectedId !== 'BG') {
-        renameLayer(state.selectedId);
-        e.preventDefault(); return;
-      }
-
-      // ── Operations requiring a layer ──────────────────────────────────
-      const layer = selectedLayerObj();
-
-      const step = e.shiftKey ? 10 : 1;
-      let handled = true;
-      switch (e.key) {
-        case 'ArrowLeft':  if (layer && !isLayerLocked(layer.id)) layer.x -= step; else handled = false; break;
-        case 'ArrowRight': if (layer && !isLayerLocked(layer.id)) layer.x += step; else handled = false; break;
-        case 'ArrowUp':    if (layer && !isLayerLocked(layer.id)) layer.y -= step; else handled = false; break;
-        case 'ArrowDown':  if (layer && !isLayerLocked(layer.id)) layer.y += step; else handled = false; break;
-        case 'Delete':
-        case 'Backspace':
-          if (state.selectedId && state.selectedId !== 'BG') {
-            // Multi-select delete
-            const toDelete = state.selectedIds.length > 1
-              ? [...state.selectedIds]
-              : [state.selectedId];
-            saveHistorySnapshot();
-            toDelete.forEach(id => deleteLayer(id));
-          } else { handled = false; }
-          break;
-        case 'd': case 'D':
-          if (ctrl && state.selectedId && state.selectedId !== 'BG') {
-            duplicateLayer(state.selectedId);
-          } else { handled = false; }
-          break;
-        default: handled = false;
-      }
-      if (handled) {
-        e.preventDefault();
-        renderCanvas();
-        renderLayerList();
-        if (layer) syncInputs(layer);
-      }
-    });
-
-
-    //
-
-    // ─── PNG ────────────────────────────────────────────────────────────
-    document.getElementById('exportBtn').addEventListener('click', async () => {
-      const btn = document.getElementById('exportBtn');
-      const orig = btn.textContent;
-      btn.textContent = '⏳ Rendering…'; btn.disabled = true;
-      try {
-        await withFullSizeCanvas(async (canvas) => {
-          const result = await snapshotCanvasElement(canvas);
-          const link = document.createElement('a');
-          link.download = `mockup-${state.canvas.width}x${state.canvas.height}-${Date.now()}.png`;
-          link.href = result.toDataURL('image/png');
-          link.click();
-        });
-        btn.textContent = '✓ Exported';
-      } catch (e) {
-        console.error('PNG export failed:', e);
-        alert('PNG export failed:\n' + (e && e.message ? e.message : e));
-        btn.textContent = 'Try again';
-      } finally {
-        setTimeout(() => { btn.textContent = orig; btn.disabled = false; }, 1400);
-      }
-    });
-
-    // ─── WebM video ─────────────────────────────────────────────────────
-    //
-    // Same snapshot pipeline as PNG, but instead of one frame we capture
-    // VIDEO_FRAMES of them, blitting each into an off-screen <canvas>
-    // whose captureStream() feeds a MediaRecorder. The off-screen canvas
-    // produces a 5-second WebM clip (100 frames @ 20fps) that captures
-    // any animated layers (videos looping, etc.) over the static
-    // composition.
-    //
-    // htmlToImage is still slow per-frame (foreignObject serialization
-    // dominates), so recorded duration ≠ wall-clock time. We pace
-    // playback by VIDEO_FPS so the output is always 5 real seconds.
-    //
-    const VIDEO_FRAMES = 100;       // 100 frames @ 20fps = 5 seconds
-    const VIDEO_FPS = 20;
-    document.getElementById('exportVideoBtn').addEventListener('click', async () => {
-      const btn = document.getElementById('exportVideoBtn');
-      const orig = btn.textContent;
-      btn.disabled = true;
-
-      // MediaRecorder support check
-      if (typeof MediaRecorder === 'undefined' || !HTMLCanvasElement.prototype.captureStream) {
-        alert('Video export needs MediaRecorder + canvas.captureStream — not supported in this browser.');
-        btn.disabled = false; return;
-      }
-      // Pick the best supported WebM codec
-      const mimeCandidates = [
-        'video/webm;codecs=vp9',
-        'video/webm;codecs=vp8',
-        'video/webm',
-      ];
-      const mime = mimeCandidates.find(m => MediaRecorder.isTypeSupported(m));
-      if (!mime) {
-        alert('No WebM codec available in this browser.');
-        btn.disabled = false; return;
-      }
-
-      try {
-        await withFullSizeCanvas(async (canvas) => {
-          // Off-screen canvas at true resolution.
-          const off = document.createElement('canvas');
-          off.width = state.canvas.width;
-          off.height = state.canvas.height;
-          const ctx = off.getContext('2d');
-
-          const stream = off.captureStream(VIDEO_FPS);
-          const chunks = [];
-          const recorder = new MediaRecorder(stream, { mimeType: mime });
-          recorder.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
-          const stopped = new Promise(r => { recorder.onstop = r; });
-          recorder.start();
-
-          for (let i = 0; i < VIDEO_FRAMES; i++) {
-            btn.textContent = `🎬 ${i + 1}/${VIDEO_FRAMES}…`;
-            const snap = await snapshotCanvasElement(canvas);
-            ctx.drawImage(snap, 0, 0);
-            // Wait one frame interval so the recorder picks up this paint
-            // as a distinct frame (without this it can deduplicate fast
-            // successive draws as a single frame).
-            await new Promise(r => setTimeout(r, 1000 / VIDEO_FPS));
-          }
-
-          recorder.stop();
-          await stopped;
-          const blob = new Blob(chunks, { type: mime });
-          const url = URL.createObjectURL(blob);
-          const link = document.createElement('a');
-          link.download = `mockup-${state.canvas.width}x${state.canvas.height}-${Date.now()}.webm`;
-          link.href = url;
-          link.click();
-          // Free the object URL after a tick so the click finishes first.
-          setTimeout(() => URL.revokeObjectURL(url), 5000);
-        });
-        btn.textContent = '✓ Exported';
-      } catch (e) {
-        console.error('Video export failed:', e);
-        alert('Video export failed:\n' + (e && e.message ? e.message : e));
-        btn.textContent = 'Try again';
-      } finally {
-        setTimeout(() => { btn.textContent = orig; btn.disabled = false; }, 1400);
-      }
-    });
-
-    //
-    // Stage 18.8 — click-away to deselect. Mousedown anywhere inside the
-    // viewport that isn't a layer-stage (or one of its children) clears
-    // the selection. BG layer has pointer-events:none so clicks "through"
-    // it land here. Also closes the side-panel selected view.
-    //
-    ['canvasViewport', 'canvasOuter', 'canvas'].forEach(id => {
-      const el = document.getElementById(id);
+    function renderDraftsTree() {
+      const el = document.getElementById('draftsTree');
       if (!el) return;
-      el.addEventListener('mousedown', e => {
-        // Bail if the click landed on (or inside) a non-bg layer stage,
-        // a handle, or a button — those have their own handlers.
-        if (e.target.closest('.layer-stage:not(.bg-stage)')) return;
-        if (e.target.closest('.handle, button, input, select, a')) return;
-        if (!state.selectedId) return;
-        state.selectedId = null;
-        renderLayerList();
-        renderLayerControls();
-        updateCanvasSelection();
+      el.innerHTML = '';
+      if (!draftStore.drafts.length && !draftStore.folders.length) {
+        el.innerHTML = '<div class="pick-loading">no drafts yet</div>';
+        return;
+      }
+      draftStore.folders.forEach(f => {
+        const section = document.createElement('div');
+        section.innerHTML = `<div class="df-folder-head">📁 ${_esc(f.name)}</div>`;
+        const folderDrafts = draftStore.drafts.filter(d => d.folder_id === f.id);
+        folderDrafts.forEach(d => _appendDraftRow(section, d));
+        el.appendChild(section);
       });
-    });
+      const unfiled = draftStore.drafts.filter(d => !d.folder_id);
+      unfiled.forEach(d => _appendDraftRow(el, d));
+    }
 
-    //
-    // ─── Drag-and-drop images/videos onto the canvas viewport ────────────
-    // Dropping a file directly on the canvas creates a new layer with
-    // that image pre-loaded, centered and auto-sized to fit the canvas.
-    //
-    const vp = document.getElementById('canvasViewport');
-    if (vp) {
-      vp.addEventListener('dragover', e => {
-        e.preventDefault();
-        e.dataTransfer.dropEffect = 'copy';
-      });
-      vp.addEventListener('drop', e => {
-        e.preventDefault();
-        const files = Array.from(e.dataTransfer.files).filter(f =>
-          f.type.startsWith('image/') || f.type.startsWith('video/')
-        );
-        if (!files.length) return;
-        files.forEach(file => {
-          const reader = new FileReader();
-          reader.onload = ev => {
-            saveHistorySnapshot();
-            const url = ev.target.result;
-            const id = newId();
-            const layer = {
-              id, frame: 'browser',
-              x: 40, y: 40,
-              width: Math.min(600, state.canvas.width - 80),
-              height: Math.min(450, state.canvas.height - 80),
-              rotate: 0, scale: 1, opacity: 100,
-              z: (state.layers.length > 0
-                ? Math.max(...state.layers.map(l => l.z || 0)) : 0) + 1,
-              image: url,
-              locked: false, hidden: false,
-              shadow: 'md', radius: 12,
-              style: 'default',
-              crop: { top: 0, right: 0, bottom: 0, left: 0 },
-              effects: [],
-            };
-            state.layers.push(layer);
-            state.selectedId = id;
-            renderCanvas();
-            renderLayerList();
-            renderLayerControls();
-            updateCanvasSelection();
-            // Auto-size to natural media dimensions
-            _resizeLayerToMedia(layer, url);
-          };
-          reader.readAsDataURL(file);
-        });
+    function _appendDraftRow(parent, d) {
+      const row = document.createElement('div');
+      row.className = 'df-draft' + (draftStore.currentDraftId === d.id ? ' active' : '');
+      if (d.thumbnail) {
+        const img = document.createElement('img');
+        img.src = d.thumbnail; img.width = 36; img.height = 24;
+        img.style.cssText = 'object-fit:cover;border-radius:2px;flex-shrink:0';
+        row.appendChild(img);
+      }
+      const lbl = document.createElement('span');
+      lbl.className = 'df-draft-name';
+      lbl.textContent = d.name;
+      row.appendChild(lbl);
+      row.addEventListener('click', () => loadDraftById && loadDraftById(d.id));
+      parent.appendChild(row);
+    }
+
+    function renderFolderPicker() {
+      const fp = document.getElementById('draftFolderPick');
+      if (!fp) return;
+      fp.innerHTML = '<option value="">— no folder —</option>';
+      draftStore.folders.forEach(f => {
+        const opt = document.createElement('option');
+        opt.value = f.id;
+        opt.textContent = f.name;
+        if (f.id === draftStore.currentFolderId) opt.selected = true;
+        fp.appendChild(opt);
       });
     }
 
-    //
-    // ─── Boot ────────────────────────────────────────────────────────────
-    //
-    // 1. Wire BG Effects (noise/blur) + Scene + VFX controls.
-    //    These event-listeners live in panel.js (extracted during refactor)
-    //    and must be wired once on startup.
-    _wireCanvasFxControls();
+    window.renderDraftsTree  = renderDraftsTree;
+    window.renderFolderPicker = renderFolderPicker;
 
-    // 2. Paint the gradient picker grid in the left sidebar.
-    renderGradientGrid();
+    // Wire draft buttons
+    _wire('saveDraftBtn', () => saveCurrentAsDraft && saveCurrentAsDraft());
+    _wire('newFolderBtn', () => createFolder && createFolder());
+    const fp = document.getElementById('draftFolderPick');
+    if (fp) fp.onchange = e => {
+      draftStore.currentFolderId = e.target.value ? parseInt(e.target.value, 10) : null;
+    };
 
-    // 3. Boot the context-menu (attaches right-click listener to the canvas).
-    initContextMenu();
-
-    // 4. Load available fonts for the font-family dropdowns.
-    loadFonts();
-
-    // 5. Full initial render + image library load.
+    // ─── Boot ──────────────────────────────────────────────────────────────
     renderAll();
     loadImages();
+    if (typeof loadFonts === 'function') loadFonts();
+    if (typeof loadDraftIndex === 'function') loadDraftIndex();
+    requestAnimationFrame(() => {
+      const z = fitZoom();
+      state.viewport.zoom = z;
+      state.zoom = z;
+      renderCanvas();
+    });
 
-    // 6. First fit: after the layout settles (one animation frame),
-    //    compute the zoom that fits the canvas in the viewport.
-    requestAnimationFrame(() => { state.zoom = fitZoom(); renderCanvas(); });
-  </script>
+    // ─── Infinite Canvas: Pan & Zoom ───────────────────────────────────────
+    let isSpaceDown = false;
+    let isPanning = false;
+    let panStartX = 0, panStartY = 0, initPanX = 0, initPanY = 0;
+
+    window.addEventListener('keydown', e => {
+      const inInput = ['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName);
+
+      // Space → pan mode
+      if (e.code === 'Space' && !inInput) {
+        isSpaceDown = true;
+        document.body.style.cursor = 'grab';
+        e.preventDefault();
+        return;
+      }
+
+      if (!inInput) {
+        if (e.code === 'KeyF') { _addFrame(); e.preventDefault(); }
+        if (e.code === 'KeyT') { window.addTextLayer && window.addTextLayer(); e.preventDefault(); }
+        if (e.code === 'KeyR') { window.addShape && window.addShape('rectangle'); e.preventDefault(); }
+        if (e.code === 'KeyO') { window.addShape && window.addShape('circle'); e.preventDefault(); }
+        if (e.code === 'KeyL') { window.addShape && window.addShape('line'); e.preventDefault(); }
+        if (e.code === 'KeyG') { window.addShape && window.addShape('triangle'); e.preventDefault(); }
+
+        // Shift+2 → Zoom to Selection
+        if (e.code === 'Digit2' && e.shiftKey) {
+          const ids = state.selectedIds;
+          if (ids && ids.length > 0) {
+            const sel = ids.map(id => state.layers.find(l => l.id === id)).filter(Boolean);
+            if (sel.length > 0) {
+              const minX = Math.min(...sel.map(l => l.x));
+              const minY = Math.min(...sel.map(l => l.y));
+              const maxX = Math.max(...sel.map(l => l.x + l.width));
+              const maxY = Math.max(...sel.map(l => l.y + l.height));
+              const vpEl = document.getElementById('canvasViewport');
+              if (vpEl) {
+                const vpRect = vpEl.getBoundingClientRect();
+                const pw = maxX - minX, ph = maxY - minY;
+                if (pw > 0 && ph > 0) {
+                  const frame = currentFrame();
+                  const fx = frame ? (frame.x || 0) : 0;
+                  const fy = frame ? (frame.y || 0) : 0;
+                  const z = Math.min(vpRect.width / (pw * 1.2), vpRect.height / (ph * 1.2));
+                  setZoom(z);
+                  state.viewport.panX = (vpRect.width / z - pw) / 2 - minX - fx;
+                  state.viewport.panY = (vpRect.height / z - ph) / 2 - minY - fy;
+                  renderCanvas();
+                }
+              }
+            }
+          }
+          e.preventDefault();
+        }
+      }
+    });
+
+    window.addEventListener('keyup', e => {
+      if (e.code === 'Space') {
+        isSpaceDown = false;
+        document.body.style.cursor = '';
+      }
+    });
+
+    const vp = document.getElementById('canvasViewport');
+    if (vp) {
+      vp.addEventListener('mousedown', e => {
+        const onCanvas =
+          e.target === vp ||
+          e.target.id === 'canvasOuter' ||
+          e.target.id === 'canvas' ||
+          e.target.classList.contains('canvas-spacer');
+
+        if (!onCanvas) return;
+
+        // Middle-button or Space → pan
+        if (isSpaceDown || e.button === 1) {
+          e.preventDefault();
+          isPanning = true;
+          document.body.style.cursor = 'grabbing';
+          panStartX = e.clientX;
+          panStartY = e.clientY;
+          initPanX = state.viewport.panX;
+          initPanY = state.viewport.panY;
+
+          const onMove = ev => {
+            state.viewport.panX = initPanX + (ev.clientX - panStartX) / state.viewport.zoom;
+            state.viewport.panY = initPanY + (ev.clientY - panStartY) / state.viewport.zoom;
+            renderCanvas();
+          };
+          const onUp = () => {
+            isPanning = false;
+            document.body.style.cursor = isSpaceDown ? 'grab' : '';
+            window.removeEventListener('mousemove', onMove);
+            window.removeEventListener('mouseup', onUp);
+          };
+          window.addEventListener('mousemove', onMove);
+          window.addEventListener('mouseup', onUp);
+
+        // Left click on empty canvas → Marquee select
+        } else if (e.button === 0) {
+          e.preventDefault();
+          const startX = e.clientX, startY = e.clientY;
+          let isDragging = false;
+
+          const marquee = document.createElement('div');
+          marquee.className = 'marquee-selection';
+          marquee.style.cssText =
+            'position:fixed;border:1px solid var(--accent);background:var(--accent-soft);z-index:9999;pointer-events:none;';
+          document.body.appendChild(marquee);
+
+          const frame = currentFrame();
+
+          const onMove = ev => {
+            if (!isDragging &&
+                (Math.abs(ev.clientX - startX) > 3 || Math.abs(ev.clientY - startY) > 3)) {
+              isDragging = true;
+            }
+            if (!isDragging) return;
+
+            const x = Math.min(startX, ev.clientX);
+            const y = Math.min(startY, ev.clientY);
+            const w = Math.abs(ev.clientX - startX);
+            const h = Math.abs(ev.clientY - startY);
+            Object.assign(marquee.style, {
+              left: x + 'px', top: y + 'px',
+              width: w + 'px', height: h + 'px',
+            });
+
+            if (!frame) return;
+            const vpRect = vp.getBoundingClientRect();
+            const mcX = (x - vpRect.left) / state.viewport.zoom - state.viewport.panX - (frame.x || 0);
+            const mcY = (y - vpRect.top)  / state.viewport.zoom - state.viewport.panY - (frame.y || 0);
+            const mcW = w / state.viewport.zoom;
+            const mcH = h / state.viewport.zoom;
+
+            const selected = [];
+            state.layers.forEach(l => {
+              if (l.frameId !== frame.id) return;
+              if (l.locked || l.hidden) return;
+              if (l.x < mcX + mcW && l.x + l.width > mcX &&
+                  l.y < mcY + mcH && l.y + l.height > mcY) {
+                selected.push(l.id);
+              }
+            });
+
+            if (JSON.stringify(state.selectedIds) !== JSON.stringify(selected)) {
+              state.selectedIds = selected;
+              state.selectedId = selected[selected.length - 1] || null;
+              updateCanvasSelection();
+              renderLayerList();
+              renderLayerControls();
+            }
+          };
+
+          const onUp = () => {
+            if (marquee.parentNode) marquee.parentNode.removeChild(marquee);
+            if (!isDragging) clearSelection();
+            window.removeEventListener('mousemove', onMove);
+            window.removeEventListener('mouseup', onUp);
+          };
+          window.addEventListener('mousemove', onMove);
+          window.addEventListener('mouseup', onUp);
+        }
+      });
+
+      // Ctrl/Cmd + wheel → zoom; plain wheel → pan
+      vp.addEventListener('wheel', e => {
+        if (e.ctrlKey || e.metaKey) {
+          e.preventDefault();
+          setZoom(state.viewport.zoom * (e.deltaY > 0 ? 0.9 : 1.1));
+        } else {
+          state.viewport.panX -= e.deltaX / state.viewport.zoom;
+          state.viewport.panY -= e.deltaY / state.viewport.zoom;
+          renderCanvas();
+        }
+      }, { passive: false });
+    }
+  })(); // end boot
+</script>
 </body>
-
 </html>

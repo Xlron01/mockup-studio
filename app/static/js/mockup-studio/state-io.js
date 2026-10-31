@@ -13,6 +13,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 import { state } from './state.js';
+import { upgradeStateToV2 } from './frames.js';
 
 export function _serializeCanvasState() {
   const f = window.currentFrame ? window.currentFrame() : null;
@@ -30,32 +31,25 @@ export function _serializeCanvasState() {
 export function _applyCanvasState(blob) {
   if (!blob || typeof blob !== 'object') return;
 
-  // v2 schema
-  if (blob.frames) {
+  // Check if we have v2 schema
+  if (blob.schema_version === 2 || blob.frames) {
     state.frames = Array.isArray(blob.frames) ? blob.frames : [];
     state.viewport = blob.viewport || { panX: 0, panY: 0, zoom: 1 };
     state.layers = Array.isArray(blob.layers) ? blob.layers : [];
     state.selectedFrameId = blob.selectedFrameId || null;
+    state.zoom = blob.zoom ?? state.zoom;
+    state.fitToWindow = blob.fitToWindow ?? false;
   } else if (blob.canvas) {
-    // v1 legacy: migrate on the fly
-    const f = state.frames[0];
-    if (f) {
-      f.width = blob.canvas.width || 1600;
-      f.height = blob.canvas.height || 1200;
-      f.bgGradient = blob.bgGradient ?? null;
-      f.bgLayer = blob.bgLayer ?? null;
-      f.bgNoise = blob.bgNoise ?? 0;
-      f.bgBlur = blob.bgBlur ?? 0;
-      f.shadowScene = blob.shadowScene ?? 'none';
-      f.shadowScenePosition = blob.shadowScenePosition ?? 'underlay';
-      f.shadowSceneStrength = blob.shadowSceneStrength ?? 50;
-      f.vfx = blob.vfx ?? 'none';
-    }
-    state.layers = Array.isArray(blob.layers) ? blob.layers : [];
+    // v1 legacy: migrate via upgradeStateToV2
+    const upgraded = upgradeStateToV2(blob);
+    state.frames = upgraded.frames;
+    state.viewport = upgraded.viewport;
+    state.layers = upgraded.layers;
+    state.selectedFrameId = upgraded.selectedFrameId;
+    state.zoom = upgraded.zoom;
+    state.fitToWindow = upgraded.fitToWindow;
   }
 
-  state.zoom = blob.zoom ?? state.zoom;
-  state.fitToWindow = blob.fitToWindow ?? false;
   state.selectedId = null;
 
   // Refresh the L-id counter

@@ -137,7 +137,7 @@ export function initContextMenu() {
               const clone = JSON.parse(JSON.stringify(l));
               clone.id = idMap[l.id];
               clone.frameId = newFrame.id;
-              if (clone.parentId && idMap[clone.parentId]) clone.parentId = idMap[clone.parentId];
+              if (clone.groupId && idMap[clone.groupId]) clone.groupId = idMap[clone.groupId];
               state.layers.push(clone);
             });
             state.frames.push(newFrame);

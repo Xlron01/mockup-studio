@@ -25,7 +25,9 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 import { state } from '../state.js';
-import { currentFrame, selectedLayerObj } from '../frames.js';
+import { getLayerCapabilities } from '../capabilities.js';
+import { currentFrame } from '../frames.js';
+import { selectedLayerObj } from '../layers.js';
 import { GRADIENTS } from '../constants.js';
 import { _esc } from '../utils.js';
 
@@ -154,12 +156,107 @@ export function renderBgImagePicker() {
 // ─── renderLayerControls ───────────────────────────────────────────────────
 export function renderLayerControls() {
   const root = document.getElementById('layerControls');
-  const layer = selectedLayerObj();
-  const isBg = state.selectedId === 'BG';
-  if (!layer) {
-    root.innerHTML = '<div class="no-selection">no layer selected · click a layer or its row</div>';
+  const panelNoSel = document.getElementById('panelNoSelection');
+
+  if (!state.selectedIds || state.selectedIds.length === 0) {
+    if (panelNoSel) panelNoSel.style.display = 'block';
+    if (root) root.style.display = 'none';
     return;
   }
+
+  if (panelNoSel) panelNoSel.style.display = 'none';
+  if (root) root.style.display = 'block';
+  if (state.selectedIds.length > 1) {
+    // P4-2: Align & Distribute toolbar for multi-selection
+    const ids = state.selectedIds;
+    const layers = ids.map(id => state.layers.find(l => l.id === id)).filter(Boolean);
+
+    root.innerHTML = `
+      <div style="padding:8px 0 4px;font-size:11px;color:var(--ink-2);">${ids.length} layers selected</div>
+      <div class="section-label" style="margin-top:10px;">Align</div>
+      <div style="display:flex;flex-wrap:wrap;gap:4px;margin-bottom:8px;">
+        <button class="btn-secondary" id="alignLeft"    title="Align Left edges">⬡L</button>
+        <button class="btn-secondary" id="alignCenterH" title="Align Centers (H)">⬡C</button>
+        <button class="btn-secondary" id="alignRight"   title="Align Right edges">⬡R</button>
+        <button class="btn-secondary" id="alignTop"     title="Align Top edges">⬡T</button>
+        <button class="btn-secondary" id="alignCenterV" title="Align Centers (V)">⬡M</button>
+        <button class="btn-secondary" id="alignBottom"  title="Align Bottom edges">⬡B</button>
+      </div>
+      <div class="section-label">Distribute</div>
+      <div style="display:flex;gap:4px;margin-bottom:12px;">
+        <button class="btn-secondary" id="distH" title="Distribute Horizontally" style="flex:1">⇔ H</button>
+        <button class="btn-secondary" id="distV" title="Distribute Vertically"   style="flex:1">⇕ V</button>
+      </div>
+      <div class="section-label">Opacity</div>
+      <input type="range" id="multiOpacity" min="0" max="100" value="${layers[0]?.opacity ?? 100}" style="width:100%;margin-bottom:4px;">
+    `;
+
+    function saveAndRender() {
+      window.saveHistorySnapshot && window.saveHistorySnapshot();
+      window.renderAll();
+    }
+
+    const minX  = () => Math.min(...layers.map(l => l.x));
+    const maxR  = () => Math.max(...layers.map(l => l.x + l.width));
+    const minY  = () => Math.min(...layers.map(l => l.y));
+    const maxB  = () => Math.max(...layers.map(l => l.y + l.height));
+
+    root.querySelector('#alignLeft').onclick    = () => { const v = minX(); layers.forEach(l => { l.x = v; }); saveAndRender(); };
+    root.querySelector('#alignRight').onclick   = () => { const v = maxR(); layers.forEach(l => { l.x = v - l.width; }); saveAndRender(); };
+    root.querySelector('#alignTop').onclick     = () => { const v = minY(); layers.forEach(l => { l.y = v; }); saveAndRender(); };
+    root.querySelector('#alignBottom').onclick  = () => { const v = maxB(); layers.forEach(l => { l.y = v - l.height; }); saveAndRender(); };
+    root.querySelector('#alignCenterH').onclick = () => {
+      const cx = (minX() + maxR()) / 2;
+      layers.forEach(l => { l.x = Math.round(cx - l.width / 2); });
+      saveAndRender();
+    };
+    root.querySelector('#alignCenterV').onclick = () => {
+      const cy = (minY() + maxB()) / 2;
+      layers.forEach(l => { l.y = Math.round(cy - l.height / 2); });
+      saveAndRender();
+    };
+
+    // P4-3: Distribute (needs >= 3 layers)
+    root.querySelector('#distH').onclick = () => {
+      if (layers.length < 3) return;
+      const sorted = [...layers].sort((a, b) => a.x - b.x);
+      const totalGap = maxR() - minX() - sorted.reduce((s, l) => s + l.width, 0);
+      const step = totalGap / (sorted.length - 1);
+      let cx = sorted[0].x + sorted[0].width;
+      for (let i = 1; i < sorted.length - 1; i++) {
+        sorted[i].x = Math.round(cx + step);
+        cx = sorted[i].x + sorted[i].width;
+      }
+      saveAndRender();
+    };
+    root.querySelector('#distV').onclick = () => {
+      if (layers.length < 3) return;
+      const sorted = [...layers].sort((a, b) => a.y - b.y);
+      const totalGap = maxB() - minY() - sorted.reduce((s, l) => s + l.height, 0);
+      const step = totalGap / (sorted.length - 1);
+      let cy = sorted[0].y + sorted[0].height;
+      for (let i = 1; i < sorted.length - 1; i++) {
+        sorted[i].y = Math.round(cy + step);
+        cy = sorted[i].y + sorted[i].height;
+      }
+      saveAndRender();
+    };
+
+    // Multi-opacity
+    const multiOp = root.querySelector('#multiOpacity');
+    if (multiOp) {
+      multiOp.oninput = () => {
+        const v = parseInt(multiOp.value, 10);
+        layers.forEach(l => { l.opacity = v; });
+        window.renderAll();
+      };
+    }
+
+    return;
+  }
+  const layer = selectedLayerObj();
+  const isBg = state.selectedId === 'BG';
+  const caps = getLayerCapabilities(layer);
 
   // Crop mode: collapse panel to focused crop UI
   const inCrop = state.cropMode && state.cropTargetId === layer.id;
@@ -228,16 +325,17 @@ export function renderLayerControls() {
       ${isBg ? '' : '<button class="btn-secondary" data-q="del" title="Delete (Del)" style="grid-column: span 6; color: var(--danger)">✕ Delete</button>'}
     </div>
 
-    ${isBg ? '' : `
+    ${(!caps.deviceSkin || isBg) ? '' : `
     <div class="section-label" style="margin-top:8px"><span>FRAME</span></div>
     <div class="option-grid" id="frameGrid">
-      <button class="option-card ${layer.frame === 'browser' ? 'active' : ''}" data-frame="browser"><span class="option-card-icon">▢</span>Browser</button>
-      <button class="option-card ${layer.frame === 'phone' ? 'active' : ''}" data-frame="phone"><span class="option-card-icon">▯</span>Phone</button>
-      <button class="option-card ${layer.frame === 'laptop' ? 'active' : ''}" data-frame="laptop"><span class="option-card-icon">◰</span>Laptop</button>
-      <button class="option-card ${layer.frame === 'tablet' ? 'active' : ''}" data-frame="tablet"><span class="option-card-icon">▭</span>Tablet</button>
-      <button class="option-card ${layer.frame === 'none' ? 'active' : ''}" data-frame="none" style="grid-column:span 2"><span class="option-card-icon">○</span>No frame</button>
+      <button class="option-card ${layer.deviceSkin === 'browser' ? 'active' : ''}" data-device-skin="browser"><span class="option-card-icon">▢</span>Browser</button>
+      <button class="option-card ${layer.deviceSkin === 'phone' ? 'active' : ''}" data-device-skin="phone"><span class="option-card-icon">▯</span>Phone</button>
+      <button class="option-card ${layer.deviceSkin === 'laptop' ? 'active' : ''}" data-device-skin="laptop"><span class="option-card-icon">◰</span>Laptop</button>
+      <button class="option-card ${layer.deviceSkin === 'tablet' ? 'active' : ''}" data-device-skin="tablet"><span class="option-card-icon">▭</span>Tablet</button>
+      <button class="option-card ${layer.deviceSkin === 'none' ? 'active' : ''}" data-device-skin="none" style="grid-column:span 2"><span class="option-card-icon">○</span>No frame</button>
     </div>`}
 
+    ${!caps.imagePicker ? '' : `
     <div class="section-label" style="margin-top:12px"><span>IMAGE</span></div>
     <div class="image-picker" id="layerImagePicker">${state.availableImages.length === 0 ? '<div class="pick-loading">no images</div>' : ''}</div>
     <label class="upload-mini">
@@ -245,9 +343,11 @@ export function renderLayerControls() {
       <input type="file" accept="image/*,video/*" id="layerUpload" style="display:none">
     </label>
     <input type="text" class="url-input" id="layerUrlInput" placeholder="https://…">
+    `}
 
     ${isBg ? '' : `
-    <div class="section-label" style="margin-top:12px"><span>POSITION & SIZE</span></div>
+    <div class="section-label" style="margin-top:12px"><span>POSITION & SIZE</span></div>`}
+    ${!caps.resize || isBg ? '' : `
     <div class="field-row">
       <label>X</label><input class="num-input" type="number" id="lc_x" value="${layer.x}">
       <label>Y</label><input class="num-input" type="number" id="lc_y" value="${layer.y}">
@@ -280,6 +380,63 @@ export function renderLayerControls() {
       <input type="range" id="lc_scale" min="10" max="300" value="${((layer.scale || 1)*100).toFixed(0)}">
     </div>
 
+    `}
+    ${!caps.fill ? '' : `
+    <div class="section-label" style="margin-top:12px"><span>${caps.typography ? 'TEXT COLOR' : 'FILL'}</span></div>
+    <div class="field-row">
+      <input type="color" id="lc_fillcolor"
+             value="${layer.fillColor || '#cfcfd6'}"
+             style="grid-column: span 2; height: 28px; padding: 2px; cursor: pointer">
+      <label>Opacity</label>
+      <input class="num-input" type="number" id="lc_fillopacity" min="0" max="100" value="${layer.fillOpacity != null ? layer.fillOpacity : 100}">
+    </div>
+    `}
+
+    ${!caps.typography ? '' : `
+    <div class="section-label" style="margin-top:12px"><span>TYPOGRAPHY</span></div>
+    <div class="field-row">
+      <label>Font</label>
+      <select id="lc_font" class="num-input" style="grid-column:span 3">
+        ${['Inter','Roboto','DM Sans','Plus Jakarta Sans','Outfit','Sora','Space Grotesk','IBM Plex Mono','Playfair Display','Merriweather'].map(f =>
+          `<option value="${f}" ${(layer.fontFamily||'Inter')===f?'selected':''}>${f}</option>`
+        ).join('')}
+      </select>
+    </div>
+    <div class="field-row" style="margin-top:6px">
+      <label>Size</label>
+      <input class="num-input" type="number" id="lc_fontSize" min="4" max="400" value="${layer.fontSize||16}">
+      <label>Weight</label>
+      <select id="lc_fontWeight" class="num-input">
+        ${[['100','Thin'],['200','ExLight'],['300','Light'],['400','Regular'],['500','Medium'],['600','SemiBold'],['700','Bold'],['800','ExBold'],['900','Black']].map(([v,l]) =>
+          `<option value="${v}" ${(layer.fontWeight||'400')===v?'selected':''}>${l}</option>`
+        ).join('')}
+      </select>
+    </div>
+    <div class="field-row" style="margin-top:6px">
+      <label>Align</label>
+      <div style="display:flex;gap:4px;grid-column:span 3">
+        ${[['left','←'],['center','↔'],['right','→']].map(([v,ic]) =>
+          `<button class="btn-secondary ${(layer.textAlign||'left')===v?'active':''}" data-textalign="${v}" style="flex:1;padding:4px">${ic}</button>`
+        ).join('')}
+      </div>
+    </div>
+    <div class="field-row" style="margin-top:6px">
+      <label>Line H</label>
+      <input class="num-input" type="number" id="lc_lineH" min="0.5" max="4" step="0.1" value="${layer.lineHeight||1.5}">
+      <label>Spacing</label>
+      <input class="num-input" type="number" id="lc_letterSpacing" min="-5" max="50" step="0.5" value="${layer.letterSpacing||0}">
+    </div>
+    <div class="section-label" style="margin-top:10px"><span>TEXT BACKGROUND</span></div>
+    <div class="field-row">
+      <input type="color" id="lc_textbg"
+             value="${layer.textBgColor || '#00000000'}"
+             style="grid-column: span 2; height: 28px; padding: 2px; cursor: pointer">
+      <label>Opacity</label>
+      <input class="num-input" type="number" id="lc_textbgopacity" min="0" max="100" value="${layer.textBgOpacity != null ? layer.textBgOpacity : 0}">
+    </div>
+    `}
+
+    ${(!caps.fill || caps.typography) ? '' : `
     <div class="section-label" style="margin-top:12px"><span>STYLE</span></div>
     <div class="style-grid">
       ${[
@@ -300,8 +457,9 @@ export function renderLayerControls() {
           <span class="style-label">${lbl}</span>
         </button>
       `).join('')}
-    </div>
+    </div>`}
 
+    ${!caps.cornerRadius ? '' : `
     <div class="section-label" style="margin-top:14px"><span>BORDER</span></div>
     <div class="border-row">
       ${[['sharp','▢ Sharp'], ['curved','▣ Curved'], ['round','● Round']].map(([k, lbl]) => `
@@ -318,6 +476,8 @@ export function renderLayerControls() {
       </div>
       <input type="range" id="lc_radius" min="0" max="400" value="${layer.radius || 0}">
     </div>
+    `}
+    ${!caps.perCornerRadius ? '' : `
     <div class="crop-grid" style="margin-top:6px">
       ${[
         ['tl','TL',(layer.radiusCorners && layer.radiusCorners.tl) || 0],
@@ -331,6 +491,8 @@ export function renderLayerControls() {
         </div>
       `).join('')}
     </div>
+    `}
+    ${!caps.stroke ? '' : `
     <div class="slider-row" style="margin-top:8px">
       <div class="slider-label">
         <span>Stroke</span>
@@ -344,13 +506,13 @@ export function renderLayerControls() {
              value="${layer.borderColor || '#000000'}"
              style="grid-column: span 3; height: 28px; padding: 2px; cursor: pointer">
     </div>
-    <div class="field-row" style="margin-top:6px">
-      <label>Shadow</label>
-      <select id="lc_shadow" class="num-input" style="grid-column: span 3">
-        ${['none','sm','md','lg','xl'].map(k =>
-          `<option value="${k}" ${(layer.shadow || 'none') === k ? 'selected' : ''}>${k}</option>`
-        ).join('')}
-      </select>
+    `}
+    ${!caps.shadow ? '' : `
+    <div class="section-label" style="margin-top:12px"><span>SHADOW</span></div>
+    <div class="field-row" style="margin-top:4px">
+      ${['none','sm','md','lg','xl'].map(k =>
+        `<button class="btn-secondary ${(layer.shadow||'none')===k?'active':''}" data-shadow="${k}" style="flex:1;font-size:10px;padding:3px 0">${k}</button>`
+      ).join('')}
     </div>
     `}
   `;
@@ -384,9 +546,14 @@ export function renderLayerControls() {
     };
   });
 
-  // Frame buttons
-  root.querySelectorAll('[data-frame]').forEach(btn => {
-    btn.onclick = () => { layer.frame = btn.dataset.frame; window.renderAll(); };
+  // Device skin buttons
+  root.querySelectorAll('[data-device-skin]').forEach(btn => {
+    btn.onclick = () => {
+      layer.deviceSkin = btn.dataset.deviceSkin;
+      root.querySelectorAll('[data-device-skin]').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      window.renderAll();
+    };
   });
 
   // Image picker
@@ -401,7 +568,8 @@ export function renderLayerControls() {
       }, isActive));
     });
   }
-  root.querySelector('#layerUpload').addEventListener('change', e => {
+  const upload = root.querySelector('#layerUpload');
+  if (upload) upload.addEventListener('change', e => {
     const f = e.target.files[0]; if (!f) return;
     const reader = new FileReader();
     reader.onload = ev => {
@@ -411,7 +579,8 @@ export function renderLayerControls() {
     };
     reader.readAsDataURL(f);
   });
-  root.querySelector('#layerUrlInput').addEventListener('change', e => {
+  const urlInput = root.querySelector('#layerUrlInput');
+  if (urlInput) urlInput.addEventListener('change', e => {
     if (e.target.value) {
       const url = e.target.value.trim();
       layer.image = url;
@@ -433,11 +602,16 @@ export function renderLayerControls() {
     });
   });
 
-  // Rotate
+  // Rotate (P5-3: Shift → snap to 15°)
   const rot = root.querySelector('#lc_rotate');
-  if (rot) rot.addEventListener('input', () => {
+  if (rot) rot.addEventListener('input', (ev) => {
     let v = parseInt(rot.value, 10);
-    if (Math.abs(v) <= 2) { v = 0; rot.value = 0; }
+    if (ev.shiftKey) {
+      v = Math.round(v / 15) * 15;
+      rot.value = v;
+    } else if (Math.abs(v) <= 2) {
+      v = 0; rot.value = 0;
+    }
     layer.rotate = v;
     root.querySelector('#lc_rv').textContent = v;
     window.updateSelectedLayerStage();
@@ -529,11 +703,75 @@ export function renderLayerControls() {
     window.updateSelectedLayerStage();
   });
 
-  // Shadow
-  const shd = root.querySelector('#lc_shadow');
-  if (shd) shd.addEventListener('change', () => {
-    layer.shadow = shd.value;
+  // Fill color & opacity
+  const fillColor = root.querySelector('#lc_fillcolor');
+  if (fillColor) fillColor.addEventListener('input', () => {
+    layer.fillColor = fillColor.value;
     window.updateSelectedLayerStage();
+    // If text, re-render text content (color applies to text)
+    if (layer.textLayer) window.renderAll();
+  });
+  const fillOpacity = root.querySelector('#lc_fillopacity');
+  if (fillOpacity) fillOpacity.addEventListener('input', () => {
+    layer.fillOpacity = Math.max(0, Math.min(100, parseInt(fillOpacity.value, 10) || 0));
+    window.updateSelectedLayerStage();
+  });
+
+  // Typography controls
+  const fontEl = root.querySelector('#lc_font');
+  if (fontEl) fontEl.addEventListener('change', () => {
+    layer.fontFamily = fontEl.value;
+    window.renderAll();
+  });
+  const fontSizeEl = root.querySelector('#lc_fontSize');
+  if (fontSizeEl) fontSizeEl.addEventListener('input', () => {
+    layer.fontSize = parseFloat(fontSizeEl.value) || 16;
+    window.renderAll();
+  });
+  const fontWeightEl = root.querySelector('#lc_fontWeight');
+  if (fontWeightEl) fontWeightEl.addEventListener('change', () => {
+    layer.fontWeight = fontWeightEl.value;
+    window.renderAll();
+  });
+  const lineHEl = root.querySelector('#lc_lineH');
+  if (lineHEl) lineHEl.addEventListener('input', () => {
+    layer.lineHeight = parseFloat(lineHEl.value) || 1.5;
+    window.renderAll();
+  });
+  const letterSpEl = root.querySelector('#lc_letterSpacing');
+  if (letterSpEl) letterSpEl.addEventListener('input', () => {
+    layer.letterSpacing = parseFloat(letterSpEl.value) || 0;
+    window.renderAll();
+  });
+  root.querySelectorAll('[data-textalign]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      layer.textAlign = btn.dataset.textalign;
+      root.querySelectorAll('[data-textalign]').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      window.renderAll();
+    });
+  });
+
+  // Text background
+  const textBgEl = root.querySelector('#lc_textbg');
+  if (textBgEl) textBgEl.addEventListener('input', () => {
+    layer.textBgColor = textBgEl.value;
+    window.renderAll();
+  });
+  const textBgOpEl = root.querySelector('#lc_textbgopacity');
+  if (textBgOpEl) textBgOpEl.addEventListener('input', () => {
+    layer.textBgOpacity = Math.max(0, Math.min(100, parseInt(textBgOpEl.value, 10) || 0));
+    window.renderAll();
+  });
+
+  // Shadow chip buttons
+  root.querySelectorAll('[data-shadow]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      layer.shadow = btn.dataset.shadow;
+      root.querySelectorAll('[data-shadow]').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      window.updateSelectedLayerStage();
+    });
   });
 
   // Style swatches

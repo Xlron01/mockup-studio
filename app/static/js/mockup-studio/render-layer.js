@@ -40,6 +40,11 @@ import { startDrag, attachResizeHandles } from './transform.js';
 
 export function _textLayerHTML(layer) {
   const textColor = layer.fillColor || '#1d1d1f';
+  // Text background via textBgColor + textBgOpacity
+  const bgOpacity = (layer.textBgOpacity != null ? layer.textBgOpacity : 0) / 100;
+  const bgColor = bgOpacity > 0 && layer.textBgColor
+    ? layer.textBgColor + Math.round(bgOpacity * 255).toString(16).padStart(2, '0')
+    : 'transparent';
   const st = [
     `font-family:${layer.fontFamily || 'Inter'},system-ui`,
     `font-weight:${layer.fontWeight || '400'}`,
@@ -58,7 +63,7 @@ export function _textLayerHTML(layer) {
     `word-break:break-word`,
     `white-space:pre-wrap`,
     `color:${textColor}`,
-    `background:transparent`,
+    `background:${bgColor}`,
   ].join(';');
   const txt = (layer.text || 'Type here').replace(/</g, '&lt;');
   return `<div style="${st}">${txt}</div>`;
@@ -68,26 +73,36 @@ export function _textLayerHTML(layer) {
 
 export function _shapeLayerHTML(layer) {
   const fillColor = layer.fillColor || '#3B82F6';
+  const fillOpacity = layer.fillOpacity != null ? layer.fillOpacity / 100 : 1;
+  const alpha = Math.round(fillOpacity * 255).toString(16).padStart(2, '0');
+  const fill = fillColor + (fillOpacity < 1 ? alpha : '');
   const shapeType = layer.shapeType || 'rectangle';
 
   let shapeHTML = '';
   switch (shapeType) {
     case 'circle':
-      shapeHTML = `<div style="width:100%;height:100%;border-radius:50%;background:${fillColor}"></div>`;
+      shapeHTML = `<div style="width:100%;height:100%;border-radius:50%;background:${fill}"></div>`;
       break;
     case 'line':
-      shapeHTML = `<div style="width:100%;height:4px;background:${fillColor};position:absolute;top:50%;transform:translateY(-50%)"></div>`;
+      // Line: drawn as a bar, stroke only (fill irrelevant per matrix)
+      shapeHTML = `<div style="width:100%;height:4px;background:${layer.borderColor||'#1d1d1f'};position:absolute;top:50%;transform:translateY(-50%)"></div>`;
       break;
-    case 'triangle':
-      shapeHTML = `<div style="width:0;height:0;border-left:${layer.width / 2}px solid transparent;border-right:${layer.width / 2}px solid transparent;border-bottom:${layer.height}px solid ${fillColor}"></div>`;
+    case 'triangle': {
+      const vr = layer.radius || 0;
+      // Use clip-path polygon for triangle with optional vertex radius
+      const clipStyle = vr > 0
+        ? `clip-path:polygon(50% 0%,100% 100%,0% 100%);border-radius:${vr}px`
+        : `clip-path:polygon(50% 0%,100% 100%,0% 100%)`;
+      shapeHTML = `<div style="width:100%;height:100%;background:${fill};${clipStyle}"></div>`;
       break;
+    }
     case 'rectangle':
     default:
-      shapeHTML = `<div style="width:100%;height:100%;background:${fillColor}"></div>`;
+      shapeHTML = `<div style="width:100%;height:100%;background:${fill}"></div>`;
       break;
   }
 
-  return `<div style="width:100%;height:100%;display:flex;align-items:center;justify-content:center">${shapeHTML}</div>`;
+  return `<div style="width:100%;height:100%;display:flex;align-items:center;justify-content:center;position:relative">${shapeHTML}</div>`;
 }
 
 // ─── frameHTML — device-skin wrapper ────────────────────────────────────────
@@ -228,14 +243,24 @@ export function applyLayerVisuals(stage, layer) {
     }
   }
 
-  // Opacity
-  stage.style.opacity = (layer.opacity != null ? layer.opacity : 100) / 100;
+  // Opacity (Effective opacity by multiplying with group opacities)
+  let effOp = (layer.opacity != null ? layer.opacity : 100) / 100;
+  let curr = layer;
+  while (curr.groupId) {
+    const parent = state.layers.find(l => l.id === curr.groupId);
+    if (!parent) break;
+    effOp *= (parent.opacity != null ? parent.opacity : 100) / 100;
+    curr = parent;
+  }
+  stage.style.opacity = effOp;
 
-  // Fill (background colour) — skip for text layers
-  if (!layer.textLayer && layer.fillColor && layer.fillVisible !== false) {
+  // Fill (background colour) — skip for text layers and shape layers
+  // (shapes handle their own fill inside _shapeLayerHTML element,
+  //  so applying backgroundColor here would double-paint behind them)
+  if (!layer.textLayer && !layer.shapeType && layer.fillColor && layer.fillVisible !== false) {
     const alpha = Math.round(255 * (layer.fillOpacity != null ? layer.fillOpacity : 100) / 100).toString(16).padStart(2, '0');
     target.style.backgroundColor = layer.fillColor + alpha;
-  } else {
+  } else if (!layer.shapeType) {
     if (layer.fillVisible === false) target.style.backgroundColor = 'transparent';
   }
 }

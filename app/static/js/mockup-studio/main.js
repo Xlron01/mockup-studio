@@ -42,7 +42,6 @@ import {
   selectLayer,
 } from './selection.js';
 import {
-  getLayerCapabilities,
   cleanupStaleGroupBounds,
   groupSelectedLayers,
   ungroupSelectedLayers,
@@ -50,6 +49,8 @@ import {
   ungroupLayer,
   frameSelection,
   addLayer,
+  addShape,
+  addTextLayer,
   deleteLayer,
   duplicateLayer,
   bringToFront,
@@ -72,6 +73,7 @@ import {
   setImageBg,
   autoUpgradeState,
   cleanupGroupsOnLoad,
+  ensureInitialFrame,
 } from './frames.js';
 import {
   composeTransform,
@@ -129,12 +131,24 @@ import {
   createFolder,
 } from './drafts.js';
 import { loadImages, loadFonts } from './assets.js';
+import { getLayerCapabilities } from './capabilities.js';
 
-// Bridge: expose all module exports as globals for the legacy non-module <script>.
-// The legacy script has `defer` so it runs AFTER this module (both deferred,
-// in document order). This guarantees window.state etc. exist before
-// the legacy code executes.
+ensureInitialFrame();
+
+// ─── ID generator — shared across modules and boot script ────────────────────
+// layers.js, context-menu.js, etc. call window.newId() at runtime to get
+// unique layer IDs. Defined here (in the first module that executes) so it
+// is available the moment any module function is invoked.
+let _nextId = 1;
+export function newId() { return `L${_nextId++}`; }
+
+// Bridge: expose all module exports as globals for the boot <script type="module">.
+
+// Because BOTH scripts are type="module", the browser executes them in document
+// order — main.js first, then the inline boot script. This guarantees
+// window.state, window.GRADIENTS, window.newId, etc. are ready before boot runs.
 Object.assign(window, {
+  newId,
   GRADIENTS,
   CANVAS_PRESETS,
   DEVICE_SKINS,
@@ -173,6 +187,8 @@ Object.assign(window, {
   ungroupLayer,
   frameSelection,
   addLayer,
+  addShape,
+  addTextLayer,
   deleteLayer,
   duplicateLayer,
   bringToFront,

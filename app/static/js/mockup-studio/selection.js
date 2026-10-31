@@ -42,7 +42,7 @@ export function getTransformTargets(ids) {
     const layer = state.layers.find(l => l.id === id);
     if (!layer) return;
     if (layer.isGroup) {
-      state.layers.filter(l => l.parentId === id).forEach(c => collect(c.id));
+      state.layers.filter(l => l.groupId === id).forEach(c => collect(c.id));
     } else {
       result.add(id);
     }
@@ -59,7 +59,7 @@ export function getLayerBounds(layer) {
   // Group: compute live bounds from children (no stored geometry)
   if (layer.isGroup) {
     const childIds = state.layers
-      .filter(l => l.parentId === layer.id)
+      .filter(l => l.groupId === layer.id)
       .map(l => l.id);
     if (childIds.length === 0) return null;
     return getSelectionBounds(childIds);

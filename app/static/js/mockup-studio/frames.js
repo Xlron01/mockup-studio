@@ -15,6 +15,25 @@
 import { state } from './state.js';
 import { saveHistorySnapshot } from './history.js';
 
+export function ensureInitialFrame() {
+  if (!state.frames || state.frames.length === 0) {
+    state.frames = [{
+      id: 'f1',
+      width: 1600,
+      height: 1200,
+      bgGradient: 'linear-gradient(135deg,#1a1a2e,#16213e)',
+      bgLayer: null,
+      bgNoise: 0,
+      bgBlur: 0,
+      shadowScene: 'none',
+      shadowSceneStrength: 50,
+      shadowScenePosition: 'underlay',
+      vfx: 'none',
+    }];
+    state.selectedFrameId = 'f1';
+  }
+}
+
 // ─── currentFrame() ───────────────────────────────────────────────────────────
 // Returns the currently selected frame, or the first frame, or a default
 // placeholder when no frames exist.

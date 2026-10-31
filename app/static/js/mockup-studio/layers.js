@@ -77,7 +77,7 @@ export function groupSelectedLayers() {
     name: 'Group',
     isGroup: true,
     frameId: firstChild ? firstChild.frameId : state.selectedFrameId,
-    parentId: null,
+    groupId: null,
     locked: false,
     hidden: false,
     z: 0,
@@ -86,7 +86,7 @@ export function groupSelectedLayers() {
 
   ids.forEach(id => {
     const layer = state.layers.find(l => l.id === id);
-    if (layer) layer.parentId = groupId;
+    if (layer) layer.groupId = groupId;
   });
 
   state.layers.push(groupLayer);
@@ -105,14 +105,14 @@ export function ungroupSelectedLayers() {
     if (!layer) return;
     if (layer.isGroup) {
       state.layers.forEach(child => {
-        if (child.parentId === id) {
-          child.parentId = null;
+        if (child.groupId === id) {
+          child.groupId = null;
           newSelection.push(child.id);
         }
       });
       state.layers = state.layers.filter(l => l.id !== id);
-    } else if (layer.parentId) {
-      layer.parentId = null;
+    } else if (layer.groupId) {
+      layer.groupId = null;
       newSelection.push(layer.id);
     }
   });
@@ -133,7 +133,7 @@ export function createGroupFromSelection() {
     isGroup: true,
     groupName: 'Group',
     expanded: true,
-    parentId: null,
+    groupId: null,
     z: state.layers.length + 1,
     locked: false,
     hidden: false,
@@ -141,7 +141,7 @@ export function createGroupFromSelection() {
     frameId: state.selectedFrameId,
   };
 
-  selectedLayers.forEach(l => { l.parentId = groupId; });
+  selectedLayers.forEach(l => { l.groupId = groupId; });
   state.layers.push(groupLayer);
   selectLayer(groupId);
   window.renderAll();
@@ -154,8 +154,8 @@ export function ungroupLayer(groupId) {
   saveHistorySnapshot();
 
   state.layers.forEach(l => {
-    if (l.parentId === groupId) {
-      l.parentId = group.parentId;
+    if (l.groupId === groupId) {
+      l.groupId = group.groupId;
     }
   });
 
@@ -179,7 +179,7 @@ export function frameSelection() {
     isGroup: true,
     groupName: 'Frame',
     expanded: true,
-    parentId: null,
+    groupId: null,
     z: state.layers.length + 1,
     locked: false,
     hidden: false,
@@ -187,7 +187,7 @@ export function frameSelection() {
     frameId: state.selectedFrameId,
   };
 
-  selectedLayers.forEach(l => { l.parentId = groupId; });
+  selectedLayers.forEach(l => { l.groupId = groupId; });
   state.layers.push(groupLayer);
   selectLayer(groupId);
   window.renderAll();
@@ -237,11 +237,11 @@ export function duplicateLayer(id) {
   if (src.isGroup) {
     const newGroupId = window.newId();
 
-    function duplicateChildren(parentId, newParentId) {
+    function duplicateChildren(groupId, newParentId) {
       state.layers
-        .filter(l => l.parentId === parentId)
+        .filter(l => l.groupId === groupId)
         .forEach(child => {
-          const copy = { ...child, id: window.newId(), parentId: newParentId, z: state.layers.length + 1 };
+          const copy = { ...child, id: window.newId(), groupId: newParentId, z: state.layers.length + 1 };
           copy.crop = { ...(child.crop || { top: 0, right: 0, bottom: 0, left: 0 }) };
           copy.imageBox = child.imageBox ? { ...child.imageBox } : null;
           copy.radiusCorners = child.radiusCorners ? { ...child.radiusCorners } : null;
@@ -396,4 +396,58 @@ export function toggleLayerVisibility(id) {
   layer.hidden = !layer.hidden;
   window.renderCanvas();
   window.renderLayerList();
+}
+
+export function addShape(shapeType) {
+  saveHistorySnapshot();
+  const id = window.newId();
+  const w = Math.round(window.currentFrame().width * 0.2);
+  const h = (shapeType === 'line') ? 4 : w;
+  
+  state.layers.push({
+    id, deviceSkin: 'none', image: null,
+    shapeType: shapeType, // 'rectangle', 'circle', 'triangle', 'line'
+    x: Math.round((window.currentFrame().width - w) / 2),
+    y: Math.round((window.currentFrame().height - h) / 2),
+    rotate: 0, scale: 1, width: w, height: h,
+    z: state.layers.length + 1,
+    locked: false,
+    radius: (shapeType === 'circle') ? w / 2 : 0, 
+    shadow: 'none', style: 'default',
+    crop: { top: 0, right: 0, bottom: 0, left: 0 },
+    radiusCorners: null, borderWidth: 2, borderColor: '#000000', imageBox: null,
+    opacity: 100, textLayer: false, text: '',
+    fontFamily: 'Inter', fontWeight: '400', fontSize: 16,
+    lineHeight: 1.5, letterSpacing: 0, textAlign: 'left', verticalAlign: 'top',
+    fillColor: '#cfcfd6', fillOpacity: 100, fillVisible: true, fillType: 'solid',
+    effects: [], hidden: false, name: shapeType.charAt(0).toUpperCase() + shapeType.slice(1),
+  });
+  selectLayer(id);
+  window.renderAll();
+}
+
+export function addTextLayer() {
+  saveHistorySnapshot();
+  const id = window.newId();
+  const w = Math.round(window.currentFrame().width * 0.4);
+  const h = 60;
+  
+  state.layers.push({
+    id, deviceSkin: 'none', image: null,
+    x: Math.round((window.currentFrame().width - w) / 2),
+    y: Math.round((window.currentFrame().height - h) / 2),
+    rotate: 0, scale: 1, width: w, height: h,
+    z: state.layers.length + 1,
+    locked: false,
+    radius: 0, shadow: 'none', style: 'none',
+    crop: { top: 0, right: 0, bottom: 0, left: 0 },
+    radiusCorners: null, borderWidth: 0, borderColor: '#000000', imageBox: null,
+    opacity: 100, textLayer: true, text: 'Double click to edit',
+    fontFamily: 'Inter', fontWeight: '400', fontSize: 48,
+    lineHeight: 1.2, letterSpacing: 0, textAlign: 'center', verticalAlign: 'middle',
+    fillColor: '#1d1d1f', fillOpacity: 100, fillVisible: true, fillType: 'solid',
+    effects: [], hidden: false, name: 'Text Layer',
+  });
+  selectLayer(id);
+  window.renderAll();
 }

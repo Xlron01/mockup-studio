@@ -25,7 +25,7 @@
 
 import { state } from './state.js';
 import { composeTransform, syncInputs } from './render.js';
-import { selectLayer } from './selection.js';
+import { selectLayer, getTransformTargets } from './selection.js';
 import { isLayerLocked, selectedLayerObj } from './layers.js';
 import { currentFrame } from './frames.js';
 import { saveHistorySnapshot } from './history.js';
@@ -36,23 +36,126 @@ import { saveHistorySnapshot } from './history.js';
 
 export function startDrag(layer, stage, e) {
   const startX = e.clientX, startY = e.clientY;
-  const origX = layer.x, origY = layer.y;
+  
+  let targets = getTransformTargets(state.selectedIds || []);
+  if (!targets.includes(layer.id)) {
+    targets = [layer.id];
+  }
+
+  // P5-4: Alt+Drag → duplicate-drag (originals stay, copies move)
+  if (e.altKey) {
+    saveHistorySnapshot();
+    const newIds = [];
+    targets.forEach(id => {
+      const orig = state.layers.find(l => l.id === id);
+      if (!orig) return;
+      const copy = JSON.parse(JSON.stringify(orig));
+      copy.id = window.newId();
+      copy.name = (copy.name || 'Layer') + ' copy';
+      copy.z = state.layers.length + 1;
+      state.layers.push(copy);
+      newIds.push(copy.id);
+    });
+    state.selectedIds = newIds;
+    state.selectedId  = newIds[newIds.length - 1] || null;
+    window.renderAll();
+    targets = newIds;
+  }
+
+  const originalPos = targets.map(id => {
+    const l = state.layers.find(ly => ly.id === id);
+    return { layer: l, x: l.x, y: l.y };
+  }).filter(o => o.layer);
+
+  // Snap guides DOM management
+  const SNAP_THRESHOLD = 6; // screen px
+  let guideLines = [];
+  const vp = document.getElementById('canvasViewport');
+
+  function clearGuides() {
+    guideLines.forEach(g => g.parentNode && g.parentNode.removeChild(g));
+    guideLines = [];
+  }
+  function drawGuides(snappedLayer) {
+    clearGuides();
+    if (!vp) return;
+    const vpRect = vp.getBoundingClientRect();
+    const z = state.viewport.zoom;
+    const px = state.viewport.panX, py = state.viewport.panY;
+    // Get current frame for offset
+    const frame = window.currentFrame ? window.currentFrame() : null;
+    const fx = frame ? frame.x : 0, fy = frame ? frame.y : 0;
+
+    const others = state.layers.filter(l => !targets.includes(l.id));
+    const threshold = SNAP_THRESHOLD / z;
+
+    // Edges of the moving layer in canvas-space
+    const mx = snappedLayer.x, my = snappedLayer.y;
+    const mw = snappedLayer.width, mh = snappedLayer.height;
+
+    others.forEach(other => {
+      if (other.hidden) return;
+      const ox = other.x, oy = other.y;
+      const ow = other.width, oh = other.height;
+
+      // Horizontal alignments (same x-coord → vertical line on screen)
+      [[mx, ox], [mx, ox+ow], [mx+mw, ox], [mx+mw, ox+ow], [mx+mw/2, ox+ow/2]].forEach(([a, b]) => {
+        if (Math.abs(a - b) < threshold) {
+          const screenX = vpRect.left + (b + fx + px) * z;
+          const line = document.createElement('div');
+          line.style.cssText = `position:fixed;left:${screenX}px;top:${vpRect.top}px;width:1px;height:${vpRect.height}px;background:var(--accent-on-dark);z-index:9999;pointer-events:none;opacity:0.8;`;
+          document.body.appendChild(line);
+          guideLines.push(line);
+        }
+      });
+
+      // Vertical alignments (same y-coord → horizontal line on screen)
+      [[my, oy], [my, oy+oh], [my+mh, oy], [my+mh, oy+oh], [my+mh/2, oy+oh/2]].forEach(([a, b]) => {
+        if (Math.abs(a - b) < threshold) {
+          const screenY = vpRect.top + (b + fy + py) * z;
+          const line = document.createElement('div');
+          line.style.cssText = `position:fixed;left:${vpRect.left}px;top:${screenY}px;width:${vpRect.width}px;height:1px;background:var(--accent-on-dark);z-index:9999;pointer-events:none;opacity:0.8;`;
+          document.body.appendChild(line);
+          guideLines.push(line);
+        }
+      });
+    });
+  }
+
   let dx = 0, dy = 0, rafPending = false;
   stage.classList.add('dragging');
 
   const flush = () => {
-    layer.x = Math.round(origX + dx);
-    layer.y = Math.round(origY + dy);
-    stage.style.transform = composeTransform(layer);
+    originalPos.forEach(item => {
+      item.layer.x = Math.round(item.x + dx);
+      item.layer.y = Math.round(item.y + dy);
+      const stg = document.querySelector(`.layer-stage[data-id="${item.layer.id}"]`);
+      if (stg) stg.style.transform = composeTransform(item.layer);
+    });
+    // P4-1: draw snap guides relative to first moving layer
+    if (originalPos.length > 0) drawGuides(originalPos[0].layer);
     rafPending = false;
   };
   const onMove = (ev) => {
-    dx = (ev.clientX - startX) / state.zoom;
-    dy = (ev.clientY - startY) / state.zoom;
+    let rawDx = (ev.clientX - startX) / state.viewport.zoom;
+    let rawDy = (ev.clientY - startY) / state.viewport.zoom;
+
+    // P4-1: Compute snap for the primary moving layer
+    const primary = originalPos[0];
+    if (primary) {
+      const snapLayer = { ...primary.layer, x: Math.round(primary.x + rawDx), y: Math.round(primary.y + rawDy) };
+      const others = state.layers.filter(l => !targets.includes(l.id));
+      const snap = computeSnap(snapLayer, others, SNAP_THRESHOLD / state.viewport.zoom);
+      rawDx += snap.dx;
+      rawDy += snap.dy;
+    }
+    dx = rawDx;
+    dy = rawDy;
     if (!rafPending) { rafPending = true; requestAnimationFrame(flush); }
   };
   const onUp = () => {
     stage.classList.remove('dragging');
+    clearGuides();
     document.removeEventListener('mousemove', onMove);
     document.removeEventListener('mouseup', onUp);
     syncInputs(layer);
@@ -67,6 +170,53 @@ export function startDrag(layer, stage, e) {
 // region of the layer.  Handles are DOM children of the stage div.
 
 export function attachResizeHandles(stage, layer) {
+  // Lines use 2 endpoint handles instead of the 8-point box
+  if (layer.shapeType === 'line') {
+    const outline = document.createElement('div');
+    outline.className = 'layer-outline';
+    outline.style.cssText = 'top:-4px;left:-4px;right:-4px;bottom:-4px;';
+    stage.appendChild(outline);
+
+    [
+      { cls: 'h-w', isLeft: true },
+      { cls: 'h-e', isLeft: false },
+    ].forEach(({ cls, isLeft }) => {
+      const h = document.createElement('div');
+      h.className = 'handle ' + cls;
+      h.style.top  = '50%';
+      h.style.left = isLeft ? '0%' : '100%';
+      stage.appendChild(h);
+      h.addEventListener('mousedown', e => {
+        e.preventDefault(); e.stopPropagation();
+        const startX = e.clientX;
+        const o = { x: layer.x, w: layer.width };
+        const onMove = ev => {
+          const dx = (ev.clientX - startX) / state.zoom;
+          if (isLeft) {
+            const nw = Math.max(20, o.w - dx);
+            layer.x     = o.x + (o.w - nw);
+            layer.width = nw;
+          } else {
+            layer.width = Math.max(20, o.w + dx);
+          }
+          stage.style.width     = layer.width + 'px';
+          stage.style.transform = composeTransform(layer);
+          // Also refresh the inner line div width
+          const inner = stage.querySelector('.layer-content div');
+          if (inner) inner.style.width = '100%';
+        };
+        const onUp = () => {
+          document.removeEventListener('mousemove', onMove);
+          document.removeEventListener('mouseup', onUp);
+          syncInputs(layer);
+        };
+        document.addEventListener('mousemove', onMove);
+        document.addEventListener('mouseup', onUp);
+      });
+    });
+    return;  // skip 8-point handles for lines
+  }
+
   const c = layer.crop || { top: 0, right: 0, bottom: 0, left: 0 };
   const T = parseFloat(c.top) || 0;
   const R = parseFloat(c.right) || 0;
@@ -106,8 +256,8 @@ export function attachResizeHandles(stage, layer) {
       e.preventDefault(); e.stopPropagation();
       const startX = e.clientX, startY = e.clientY;
       const o = { x: layer.x, y: layer.y, w: layer.width, h: layer.height };
+      const aspect = o.w / o.h;  // original aspect ratio for Shift-lock
       let rafPending = false;
-      const flush = () => { rafPending = false; };
       const onMove = (ev) => {
         const dx = (ev.clientX - startX) / state.zoom;
         const dy = (ev.clientY - startY) / state.zoom;
@@ -116,6 +266,20 @@ export function attachResizeHandles(stage, layer) {
         if (dir.includes('w')) { nw = Math.max(40, o.w - dx); nx = o.x + (o.w - nw); }
         if (dir.includes('s')) nh = Math.max(30, o.h + dy);
         if (dir.includes('n')) { nh = Math.max(30, o.h - dy); ny = o.y + (o.h - nh); }
+        // P5-1: Shift held on a corner handle → lock aspect ratio
+        const isCorner = dir.length === 2; // nw/ne/se/sw have 2 chars
+        if (ev.shiftKey && isCorner) {
+          // Determine which axis changed more and constrain the other
+          const dwAbs = Math.abs(nw - o.w);
+          const dhAbs = Math.abs(nh - o.h);
+          if (dwAbs >= dhAbs) {
+            nh = Math.max(30, nw / aspect);
+            if (dir.includes('n')) ny = o.y + (o.h - nh);
+          } else {
+            nw = Math.max(40, nh * aspect);
+            if (dir.includes('w')) nx = o.x + (o.w - nw);
+          }
+        }
         layer.x = Math.round(nx); layer.y = Math.round(ny);
         layer.width = Math.round(nw); layer.height = Math.round(nh);
         if (!rafPending) {
@@ -295,9 +459,23 @@ export function updateSelectedLayerStage() {
   const stage = canvas.querySelector(`.layer-stage[data-id="${id}"]`);
   if (!stage) return;
   if (id === 'BG') return;
-  stage.style.width = layer.width + 'px';
+  stage.style.width  = layer.width  + 'px';
   stage.style.height = layer.height + 'px';
   stage.style.transform = composeTransform(layer);
+
+  // For shape and text layers the visual content is baked into innerHTML,
+  // so we need to refresh it when any visual property changes.
+  if (layer.shapeType || layer.textLayer) {
+    const content = stage.querySelector('.layer-content');
+    if (content) {
+      if (layer.shapeType) {
+        content.innerHTML = window._shapeLayerHTML(layer);
+      } else if (layer.textLayer) {
+        content.innerHTML = window._textLayerHTML(layer);
+      }
+    }
+  }
+
   window.applyLayerVisuals(stage, layer);
 }
 

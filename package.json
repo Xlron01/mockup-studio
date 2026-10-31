@@ -1,4 +1,5 @@
 {
+  "type": "module",
   "dependencies": {
     "@imgly/background-removal": "^1.7.0",
     "onnxruntime-web": "^1.26.0"

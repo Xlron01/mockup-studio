@@ -22,6 +22,7 @@ VERSION = "1.0"
 def create_app() -> Flask:
     cfg = get_config()
     app = Flask(__name__, template_folder="templates", static_folder="static")
+    app.config["TEMPLATES_AUTO_RELOAD"] = True
 
     # Ensure .js files are served with the correct MIME type.
     # <script type="module"> will silently refuse to execute if the
